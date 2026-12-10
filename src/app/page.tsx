@@ -182,10 +182,11 @@ export default function Home() {
     return rpc<Profile>("join_hunt", { p_name: name, p_code: code || null });
   }
 
-  function enter(p: Profile) {
+  function enter(p: Profile, to: Tab = "map") {
     localStorage.setItem(ME_KEY, p.id);
     setMe(p);
-    setTab("map");
+    setTab(to);
+    flash(to === "war" ? "You've joined the war. Take a contract to claim ground." : "Welcome to the hunt.");
     loadGame(p.id);
   }
 

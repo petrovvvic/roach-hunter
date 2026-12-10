@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Bootcamp, { titleFor } from "@/components/Bootcamp";
+import { supabase } from "@/lib/supabase";
 import { ArrowLeft, ArrowRight, Camera, Coins, Crosshair, Crown, Footprints, Megaphone, Phone, Shield } from "lucide-react";
-import type { Profile } from "@/lib/types";
+import type { Crew, Profile } from "@/lib/types";
 
-type Step = "love" | "lame" | "landmark" | "reveal" | "story" | "login" | "rules";
-const ORDER: Step[] = ["love", "landmark", "reveal", "story", "login", "rules"];
+type Step = "love" | "lame" | "landmark" | "reveal" | "story" | "login" | "rules" | "bootcamp" | "crew";
+const ORDER: Step[] = ["love", "landmark", "reveal", "story", "login", "rules", "bootcamp", "crew"];
 
 const LANDMARKS = ["Empire State Building", "Times Square", "Central Park"];
 
@@ -16,7 +18,7 @@ export default function Onboarding({
 }: {
   hotspotCount: number;
   onRegister: (name: string, code: string) => Promise<Profile | null>;
-  onEnter: (p: Profile) => void;
+  onEnter: (p: Profile, tab?: "map" | "war") => void;
 }) {
   const [step, setStep] = useState<Step>("love");
   const [landmark, setLandmark] = useState<string | null>(null);
@@ -25,6 +27,18 @@ export default function Onboarding({
   const [showCode, setShowCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [bonus, setBonus] = useState<{ score: number; coins: number } | null>(null);
+  const [crews, setCrews] = useState<Crew[]>([]);
+  const [joining, setJoining] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step !== "crew") return;
+    supabase
+      .from("crew_leaderboard")
+      .select("*")
+      .order("kills", { ascending: false })
+      .then(({ data }) => setCrews((data as Crew[]) ?? []));
+  }, [step]);
 
   const progressIndex = ORDER.indexOf(step === "lame" ? "love" : step);
 
@@ -57,7 +71,7 @@ export default function Onboarding({
       </header>
 
       <main className="relative grid flex-1 place-items-center px-6 pb-16">
-        <div key={step} className="w-full max-w-lg animate-[slideIn_0.35s_ease-out]">
+        <div key={step} className={`w-full animate-[slideIn_0.35s_ease-out] ${step === "bootcamp" ? "max-w-3xl" : "max-w-lg"}`}>
           {step === "love" && (
             <Slide eyebrow="Question 1 of 2" title="Do you love New York?">
               <div className="mt-8 grid grid-cols-2 gap-3">
@@ -212,13 +226,63 @@ export default function Onboarding({
                   <Megaphone size={12} /> Never trespass.
                 </span>
               </div>
-              <button onClick={() => onEnter(profile)} className="btn btn-primary mt-8 w-full py-3 text-[15px]">
+              <button onClick={() => setStep("bootcamp")} className="btn btn-primary mt-8 w-full py-3 text-[15px]">
                 Begin the hunt <Crosshair size={16} />
               </button>
             </Slide>
           )}
 
-          {step !== "love" && step !== "rules" && (
+          {step === "bootcamp" && profile && (
+            <Bootcamp
+              onDone={async (score) => {
+                const { data } = await supabase.rpc("finish_training", { p_profile: profile.id, p_score: score });
+                setBonus({ score, coins: (data as number) ?? 0 });
+                setStep("crew");
+              }}
+            />
+          )}
+
+          {step === "crew" && profile && (
+            <Slide
+              eyebrow={bonus ? `+${bonus.coins} ${bonus.coins === 1 ? "coin" : "coins"} · ${titleFor(bonus.score)[1]}` : "Allegiance"}
+              title="Pick your side."
+              subtitle="Five boroughs. One war. Crews take territory by the kill. Choose who you fight for."
+            >
+              <div className="mt-6 space-y-2">
+                {crews.map((c) => (
+                  <button
+                    key={c.id}
+                    disabled={!!joining}
+                    onClick={async () => {
+                      setJoining(c.id);
+                      await supabase.rpc("join_crew", { p_profile: profile.id, p_crew: c.id });
+                      onEnter(profile, "war");
+                    }}
+                    className="group flex w-full items-center gap-4 rounded-xl border border-line bg-surface px-5 py-4 text-left transition hover:-translate-y-px hover:border-accent disabled:opacity-50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">{c.name}</div>
+                      <div className="truncate text-xs text-muted">
+                        {c.borough} · {c.members} {c.members === 1 ? "hunter" : "hunters"} · {c.kills} kills
+                        {c.motto ? ` · “${c.motto}”` : ""}
+                      </div>
+                    </div>
+                    <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted group-hover:text-accent">
+                      {joining === c.id ? "Joining…" : "Join"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => onEnter(profile, "map")}
+                className="mt-4 text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Go lone wolf. I&apos;ll start my own crew later.
+              </button>
+            </Slide>
+          )}
+
+          {step !== "love" && step !== "rules" && step !== "bootcamp" && step !== "crew" && (
             <button
               onClick={() => {
                 const back: Record<Step, Step> = {
@@ -229,6 +293,8 @@ export default function Onboarding({
                   story: "reveal",
                   login: "story",
                   rules: "login",
+                  bootcamp: "rules",
+                  crew: "bootcamp",
                 };
                 setStep(back[step]);
               }}

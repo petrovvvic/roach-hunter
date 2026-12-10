@@ -168,3 +168,12 @@ body::after {
     transform: none;
   }
 }
+
+@keyframes legs {
+  from {
+    transform: skewX(-6deg);
+  }
+  to {
+    transform: skewX(6deg);
+  }
+}
