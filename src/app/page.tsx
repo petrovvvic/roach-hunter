@@ -10,6 +10,7 @@ import {
   Check,
   Coins,
   Crosshair,
+  Flag,
   Crown,
   Footprints,
   Images,
@@ -29,16 +30,25 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Onboarding from "@/components/Onboarding";
+import type { BoroughControl, BoroughShape } from "@/components/WarMap";
 import { supabase } from "@/lib/supabase";
 import type { Claim, Contract, Crew, Hotspot, Profile, Proof } from "@/lib/types";
 import { KIND_LABEL, RANK_TITLE, SOURCE_COLOR, SOURCE_LABEL } from "@/lib/types";
+
+const WarMap = dynamic(() => import("@/components/WarMap"), {
+  ssr: false,
+  loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading the front lines…</div>,
+});
 
 const RoachMap = dynamic(() => import("@/components/RoachMap"), {
   ssr: false,
   loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading map…</div>,
 });
 
-type Tab = "map" | "contracts" | "feed" | "crews" | "ranks";
+type Tab = "map" | "war" | "contracts" | "feed" | "crews" | "ranks";
+type WarRow = { borough: string; crew_id: string; crew_name: string; kills: number; raids: number };
+const BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"];
+const CREW_COLORS = ["#e2582a", "#cfae63", "#79a2db", "#63b083", "#d46a8a", "#b98b5e", "#8fb8a8"];
 const ME_KEY = "roach-hunter:me";
 
 const CONTRACT_SELECT =
@@ -48,6 +58,7 @@ const KIND_ICON: Record<Contract["kind"], LucideIcon> = { kill: Footprints, repo
 
 const NAV: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "map", label: "Hunting grounds", icon: MapIcon },
+  { id: "war", label: "Borough war", icon: Flag },
   { id: "contracts", label: "Contracts", icon: ScrollText },
   { id: "feed", label: "Kill log", icon: Images },
   { id: "crews", label: "Crews", icon: Users },
@@ -64,6 +75,8 @@ export default function Home() {
   const [crews, setCrews] = useState<Crew[]>([]);
   const [hunters, setHunters] = useState<Profile[]>([]);
   const [proofs, setProofs] = useState<Proof[]>([]);
+  const [war, setWar] = useState<WarRow[]>([]);
+  const [shapes, setShapes] = useState<BoroughShape[]>([]);
   const [rsvpCounts, setRsvpCounts] = useState<Record<string, number>>({});
   const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null);
 
@@ -97,7 +110,7 @@ export default function Home() {
   }, []);
 
   const loadGame = useCallback(async (meId?: string) => {
-    const [c, cr, hu, pr, rs] = await Promise.all([
+    const [c, cr, hu, pr, rs, wr] = await Promise.all([
       supabase.from("contracts").select(CONTRACT_SELECT).order("created_at", { ascending: false }),
       supabase.from("crew_leaderboard").select("*").order("kills", { ascending: false }),
       supabase.from("profiles").select("*").order("kills", { ascending: false }).limit(50),
@@ -107,7 +120,9 @@ export default function Home() {
         .order("created_at", { ascending: false })
         .limit(40),
       supabase.from("rally_rsvps").select("contract_id"),
+      supabase.from("borough_war").select("*"),
     ]);
+    setWar((wr.data as WarRow[]) ?? []);
     setContracts((c.data as Contract[]) ?? []);
     setCrews((cr.data as Crew[]) ?? []);
     setHunters((hu.data as Profile[]) ?? []);
@@ -130,6 +145,10 @@ export default function Home() {
     const id = localStorage.getItem(ME_KEY);
     (async () => {
       loadHotspots();
+      supabase
+        .from("boroughs")
+        .select("name, geom")
+        .then(({ data }) => setShapes((data as BoroughShape[]) ?? []));
       await loadGame(id ?? undefined);
       setBooting(false);
     })();
@@ -317,6 +336,16 @@ export default function Home() {
               </button>
             </div>
           </div>
+        )}
+
+        {tab === "war" && (
+          <BoroughWar
+            me={me}
+            crews={crews}
+            war={war}
+            shapes={shapes}
+            onGo={() => setTab("contracts")}
+          />
         )}
 
         {tab === "contracts" && (
@@ -584,6 +613,154 @@ function KindTag({ c }: { c: Contract }) {
 }
 
 // ================= screens =================
+
+function BoroughWar({
+  me,
+  crews,
+  war,
+  shapes,
+  onGo,
+}: {
+  me: Profile;
+  crews: Crew[];
+  war: WarRow[];
+  shapes: BoroughShape[];
+  onGo: () => void;
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const colorOf = (crewId: string) => {
+    const ids = [...crews].map((c) => c.id).sort();
+    return CREW_COLORS[Math.max(0, ids.indexOf(crewId)) % CREW_COLORS.length];
+  };
+
+  const fronts = BOROUGHS.map((b) => {
+    const rows = war.filter((w) => w.borough === b).sort((a, z) => z.kills - a.kills);
+    const total = rows.reduce((n, r) => n + r.kills, 0);
+    const leader = rows[0];
+    const contested = rows.length > 1 && rows[1].kills >= leader.kills * 0.75;
+    return { borough: b, rows, total, leader, contested };
+  });
+
+  const control: Record<string, BoroughControl> = {};
+  for (const f of fronts) {
+    control[f.borough] = {
+      color: f.leader ? colorOf(f.leader.crew_id) : null,
+      label: f.leader ? `${f.leader.crew_name}${f.contested ? " · contested" : ""}` : "Unclaimed",
+      contested: f.contested,
+    };
+  }
+
+  const myCrew = crews.find((c) => c.id === me.crew_id);
+  const held = myCrew ? fronts.filter((f) => f.leader?.crew_id === myCrew.id).length : 0;
+  const focus = fronts.find((f) => f.borough === selected);
+
+  return (
+    <div className="flex h-full flex-col lg:flex-row">
+      <div className="relative min-h-[45%] flex-1">
+        <WarMap shapes={shapes} control={control} selected={selected} onSelect={setSelected} />
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[1000] bg-gradient-to-b from-canvas via-canvas/80 to-transparent px-5 pb-10 pt-4">
+          <div className="eyebrow">Live front lines</div>
+          <div className="mt-1 text-2xl font-semibold tracking-tight">Borough war</div>
+          <div className="mt-1 max-w-xs text-xs text-muted">
+            The crew with the most kills in a borough controls it. Dashed borders are contested. Click a borough.
+          </div>
+        </div>
+      </div>
+      <aside className="w-full shrink-0 overflow-y-auto border-l border-line bg-surface lg:w-[380px]">
+        <div className="border-b border-line p-5">
+          {myCrew ? (
+            <>
+              <div className="eyebrow">Your crew</div>
+              <div className="mt-1 flex items-center gap-2 font-semibold">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorOf(myCrew.id) }} />
+                {myCrew.name}
+              </div>
+              <div className="mt-1 text-sm text-muted">
+                Holding <b className="text-ink">{held}</b> of 5 boroughs.
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="eyebrow">No allegiance</div>
+              <div className="mt-1 text-sm text-ink-2">Join or found a crew to fight for a borough. Lone hunters don&apos;t hold territory.</div>
+            </>
+          )}
+        </div>
+        <ol className="divide-y divide-line">
+          {(focus ? [focus] : fronts).map((f) => (
+            <li key={f.borough} className="cursor-pointer p-5 hover:bg-sunken/50" onClick={() => setSelected(f.borough === selected ? null : f.borough)}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="eyebrow">{f.borough}</div>
+                  <div className="mt-1 flex items-center gap-2 font-medium">
+                    {f.leader ? (
+                      <>
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorOf(f.leader.crew_id) }} />
+                        {f.leader.crew_name}
+                      </>
+                    ) : (
+                      <span className="text-muted">Unclaimed territory</span>
+                    )}
+                  </div>
+                </div>
+                <div className="text-right">
+                  {f.contested && (
+                    <span className="rounded border border-accent/50 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-widest text-accent">
+                      Contested
+                    </span>
+                  )}
+                  <div className="mt-1 text-xs tabular-nums text-muted">{f.total} kills</div>
+                </div>
+              </div>
+              {f.total > 0 ? (
+                <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-sunken">
+                  {f.rows.map((r) => (
+                    <div
+                      key={r.crew_id}
+                      title={`${r.crew_name}: ${r.kills}`}
+                      style={{ width: `${(r.kills / f.total) * 100}%`, background: colorOf(r.crew_id) }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-3 h-2 rounded-full border border-dashed border-line-strong" />
+              )}
+              {(focus || f.rows.length > 1) && f.rows.length > 0 && (
+                <ul className="mt-3 space-y-1 text-[13px]">
+                  {f.rows.map((r, i) => (
+                    <li key={r.crew_id} className="flex items-center gap-2">
+                      <span className="w-4 font-mono text-[11px] text-muted">{i + 1}</span>
+                      <span className="h-2 w-2 rounded-full" style={{ background: colorOf(r.crew_id) }} />
+                      <span className={`flex-1 truncate ${r.crew_id === me.crew_id ? "font-semibold text-ink" : "text-ink-2"}`}>{r.crew_name}</span>
+                      <span className="tabular-nums text-muted">{r.kills}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {myCrew && f.leader?.crew_id !== myCrew.id && (
+                <div className="mt-3 text-xs text-muted">
+                  {f.leader
+                    ? `${myCrew.name} needs ${f.leader.kills - (f.rows.find((r) => r.crew_id === myCrew.id)?.kills ?? 0) + 1} kills to take it.`
+                    : "First crew to make a kill here takes it."}
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        <div className="p-5">
+          <button onClick={onGo} className="btn btn-primary w-full py-2.5">
+            <Crosshair size={15} /> Find a contract and attack
+          </button>
+          {focus && (
+            <button onClick={() => setSelected(null)} className="mt-2 w-full text-xs text-muted hover:text-ink">
+              Show all boroughs
+            </button>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
 
 function ContractBoard(props: {
   me: Profile;
