@@ -3,7 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { CircleMarker, MapContainer, Popup, TileLayer, useMapEvents } from "react-leaflet";
 import type { Contract, Hotspot } from "@/lib/types";
-import { SOURCE_COLOR, SOURCE_LABEL } from "@/lib/types";
+import { KIND_LABEL, SOURCE_COLOR, SOURCE_LABEL } from "@/lib/types";
 
 type Props = {
   hotspots: Hotspot[];
@@ -34,14 +34,15 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
 
   return (
     <MapContainer
-      center={[40.73, -73.95]}
+      center={[40.72, -73.94]}
       zoom={12}
       preferCanvas
+      zoomControl={false}
       className={`h-full w-full ${reportMode ? "cursor-crosshair" : ""}`}
     >
       <TileLayer
         attribution="Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors"
-        url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
         maxZoom={16}
       />
       <ClickCatcher enabled={reportMode} onPick={onPickLocation} />
@@ -52,38 +53,57 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
           <CircleMarker
             key={h.id}
             center={[h.lat, h.lng]}
-            radius={hasJob ? 11 : 3 + h.severity}
+            radius={hasJob ? 9 : 2.5 + h.severity * 0.7}
             pathOptions={{
-              color: hasJob ? "#fde047" : SOURCE_COLOR[h.source],
-              weight: hasJob ? 3 : 1,
+              color: hasJob ? "#1b1a17" : "#ffffff",
+              weight: hasJob ? 2.5 : 0.6,
               fillColor: SOURCE_COLOR[h.source],
-              fillOpacity: hasJob ? 0.9 : 0.55,
+              fillOpacity: hasJob ? 1 : 0.75,
             }}
           >
             <Popup>
-              <div className="space-y-1 text-sm">
-                <div className="font-bold">{h.name ?? "Roach hotspot"}</div>
-                {h.address && <div>{h.address}{h.borough ? `, ${h.borough}` : ""}</div>}
-                <div className="text-xs opacity-70">
-                  {SOURCE_LABEL[h.source]} · severity {"🪳".repeat(h.severity)}
-                  {h.last_seen ? ` · ${h.last_seen}` : ""}
+              <div className="w-60 space-y-2 text-[13px] leading-snug">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: SOURCE_COLOR[h.source] }} />
+                  {SOURCE_LABEL[h.source]}
                 </div>
-                {h.note && <div className="text-xs">{h.note}</div>}
-                {jobs.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => onOpenContract(c)}
-                    className="mt-1 block w-full rounded bg-yellow-300 px-2 py-1 text-left text-xs font-semibold text-black"
-                  >
-                    {c.tier === "main" ? "👑 " : ""}
-                    {c.title} · {c.reward} 🪙
-                  </button>
-                ))}
+                <div>
+                  <div className="text-[15px] font-semibold text-ink">{h.name ?? "Roach hotspot"}</div>
+                  {h.address && (
+                    <div className="text-muted">
+                      {h.address}
+                      {h.borough ? `, ${h.borough}` : ""}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 text-[12px] text-ink-2">
+                  <span>
+                    Severity <b>{h.severity}/5</b>
+                  </span>
+                  {h.last_seen && <span>Last seen {h.last_seen}</span>}
+                </div>
+                {h.note && <div className="text-[12px] text-muted">{h.note}</div>}
+                {jobs.length > 0 && (
+                  <div className="space-y-1 border-t border-line pt-2">
+                    {jobs.map((c) => (
+                      <button
+                        key={c.id}
+                        onClick={() => onOpenContract(c)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-accent-soft px-2.5 py-1.5 text-left text-[12px] font-medium text-ink hover:bg-[#f7e0d3]"
+                      >
+                        <span className="truncate">
+                          {KIND_LABEL[c.kind]} · {c.title}
+                        </span>
+                        <span className="shrink-0 font-semibold text-accent">{c.reward}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   onClick={() => onPostContract(h)}
-                  className="mt-1 w-full rounded bg-black px-2 py-1 text-xs font-semibold text-white"
+                  className="w-full rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-ink-2"
                 >
-                  + Post a contract here
+                  Post a contract here
                 </button>
               </div>
             </Popup>

@@ -70,27 +70,27 @@ export type Proof = {
 };
 
 export const SOURCE_LABEL: Record<Hotspot["source"], string> = {
-  dohmh: "Restaurant inspection",
-  hpd: "Housing violation",
-  "311": "311 complaint",
-  player: "Hunter sighting",
+  dohmh: "Restaurant inspections",
+  hpd: "Housing violations",
+  "311": "311 complaints",
+  player: "Hunter sightings",
 };
 
 export const SOURCE_COLOR: Record<Hotspot["source"], string> = {
-  dohmh: "#f59e0b",
-  hpd: "#ef4444",
-  "311": "#a855f7",
-  player: "#22c55e",
+  dohmh: "#e8893a",
+  hpd: "#c8403a",
+  "311": "#7b68c9",
+  player: "#2f8a5f",
 };
 
-export const KIND_EMOJI: Record<Contract["kind"], string> = {
-  kill: "👟",
-  report: "📞",
-  rally: "📣",
+export const KIND_LABEL: Record<Contract["kind"], string> = {
+  kill: "Kill",
+  report: "Report",
+  rally: "Rally",
 };
 
 export const RANK_TITLE: Record<Rank, string> = {
-  supreme: "👑 Supreme Roach Killer",
-  captain: "🎖️ Captain",
-  hunter: "🪳 Hunter",
+  supreme: "Supreme Roach Killer",
+  captain: "Captain",
+  hunter: "Hunter",
 };

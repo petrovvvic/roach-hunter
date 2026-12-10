@@ -2,13 +2,39 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  Bug,
+  Calendar,
+  Camera,
+  Check,
+  Coins,
+  Crown,
+  Footprints,
+  Images,
+  LogOut,
+  Map as MapIcon,
+  MapPin,
+  Megaphone,
+  Phone,
+  Plus,
+  ScrollText,
+  Shield,
+  Swords,
+  ThumbsUp,
+  Trophy,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import Onboarding from "@/components/Onboarding";
 import { supabase } from "@/lib/supabase";
 import type { Claim, Contract, Crew, Hotspot, Profile, Proof } from "@/lib/types";
-import { KIND_EMOJI, RANK_TITLE, SOURCE_COLOR, SOURCE_LABEL } from "@/lib/types";
+import { KIND_LABEL, RANK_TITLE, SOURCE_COLOR, SOURCE_LABEL } from "@/lib/types";
 
 const RoachMap = dynamic(() => import("@/components/RoachMap"), {
   ssr: false,
-  loading: () => <div className="grid h-full place-items-center text-stone-400">Loading the roach map…</div>,
+  loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading map…</div>,
 });
 
 type Tab = "map" | "contracts" | "feed" | "crews" | "ranks";
@@ -16,6 +42,16 @@ const ME_KEY = "roach-hunter:me";
 
 const CONTRACT_SELECT =
   "*, issuer:profiles!contracts_issuer_id_fkey(name,rank), hotspot:hotspots(*), crew:crews(name)";
+
+const KIND_ICON: Record<Contract["kind"], LucideIcon> = { kill: Footprints, report: Phone, rally: Megaphone };
+
+const NAV: { id: Tab; label: string; icon: LucideIcon }[] = [
+  { id: "map", label: "Map", icon: MapIcon },
+  { id: "contracts", label: "Contracts", icon: ScrollText },
+  { id: "feed", label: "Kill feed", icon: Images },
+  { id: "crews", label: "Crews", icon: Users },
+  { id: "ranks", label: "Leaderboard", icon: Trophy },
+];
 
 export default function Home() {
   const [me, setMe] = useState<Profile | null>(null);
@@ -28,7 +64,7 @@ export default function Home() {
   const [hunters, setHunters] = useState<Profile[]>([]);
   const [proofs, setProofs] = useState<Proof[]>([]);
   const [rsvpCounts, setRsvpCounts] = useState<Record<string, number>>({});
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null);
 
   const [reportMode, setReportMode] = useState(false);
   const [sighting, setSighting] = useState<{ lat: number; lng: number } | null>(null);
@@ -42,8 +78,8 @@ export default function Home() {
     player: true,
   });
 
-  const flash = (msg: string) => {
-    setToast(msg);
+  const flash = (msg: string, bad = false) => {
+    setToast({ msg, bad });
     setTimeout(() => setToast(null), 3500);
   };
 
@@ -80,10 +116,11 @@ export default function Home() {
     setRsvpCounts(counts);
     if (meId) {
       const [p, cl] = await Promise.all([
-        supabase.from("profiles").select("*").eq("id", meId).single(),
+        supabase.from("profiles").select("*").eq("id", meId).maybeSingle(),
         supabase.from("claims").select("*").eq("hunter_id", meId),
       ]);
       if (p.data) setMe(p.data as Profile);
+      else localStorage.removeItem(ME_KEY);
       setMyClaims((cl.data as Claim[]) ?? []);
     }
   }, []);
@@ -91,12 +128,12 @@ export default function Home() {
   useEffect(() => {
     const id = localStorage.getItem(ME_KEY);
     (async () => {
-      await Promise.all([loadHotspots(), loadGame(id ?? undefined)]);
+      loadHotspots();
+      await loadGame(id ?? undefined);
       setBooting(false);
     })();
   }, [loadHotspots, loadGame]);
 
-  // live updates
   useEffect(() => {
     const ch = supabase
       .channel("roach-live")
@@ -115,18 +152,20 @@ export default function Home() {
   async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T | null> {
     const { data, error } = await supabase.rpc(fn, args);
     if (error) {
-      flash(`❌ ${error.message}`);
+      flash(error.message, true);
       return null;
     }
     return data as T;
   }
 
-  async function join(name: string, code: string) {
-    const p = await rpc<Profile>("join_hunt", { p_name: name, p_code: code || null });
-    if (!p) return;
+  async function register(name: string, code: string) {
+    return rpc<Profile>("join_hunt", { p_name: name, p_code: code || null });
+  }
+
+  function enter(p: Profile) {
     localStorage.setItem(ME_KEY, p.id);
     setMe(p);
-    flash(p.rank === "supreme" ? "👑 All hail the Supreme Roach Killer" : "🪳 Welcome to the hunt. +50 Crunch Coins");
+    setTab("map");
     loadGame(p.id);
   }
 
@@ -134,74 +173,92 @@ export default function Home() {
     if (!me) return;
     const cl = await rpc<Claim>("accept_contract", { p_hunter: me.id, p_contract: c.id });
     if (cl) {
-      flash(c.kind === "rally" ? "📣 You're in. See you at the rally." : "🎯 Contract accepted. Go get 'em.");
+      flash(c.kind === "rally" ? "You're on the list. See you there." : "Contract accepted.");
       refresh();
     }
   }
 
   const claimFor = (contractId: string) => myClaims.find((c) => c.contract_id === contractId);
-
   const visibleHotspots = useMemo(() => hotspots.filter((h) => layers[h.source]), [hotspots, layers]);
+  const counts = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const h of hotspots) m[h.source] = (m[h.source] ?? 0) + 1;
+    return m;
+  }, [hotspots]);
+  const openCount = contracts.filter((c) => c.status === "open").length;
 
   if (booting) {
-    return <div className="grid min-h-screen place-items-center bg-stone-950 text-2xl text-amber-400">🪳 Summoning the hunt…</div>;
+    return (
+      <div className="grid min-h-screen place-items-center bg-canvas">
+        <Logo />
+      </div>
+    );
   }
 
-  if (!me) return <JoinScreen onJoin={join} hotspotCount={hotspots.length} />;
+  if (!me) return <Onboarding hotspotCount={hotspots.length} onRegister={register} onEnter={enter} />;
 
   const myCrew = crews.find((c) => c.id === me.crew_id);
 
   return (
-    <div className="flex h-screen flex-col bg-stone-950 text-stone-100">
-      {/* header */}
-      <header className="flex items-center justify-between gap-3 border-b border-stone-800 px-4 py-2">
-        <div className="flex items-center gap-2">
-          <span className="text-2xl">🪳</span>
-          <div>
-            <div className="font-black tracking-tight text-amber-400">ROACH HUNTER NYC</div>
-            <div className="text-xs text-stone-400">
-              {RANK_TITLE[me.rank]} · {me.name}
-              {myCrew ? ` · ${myCrew.name}` : ""}
+    <div className="flex h-screen flex-col bg-canvas text-ink md:flex-row">
+      {/* sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+        <div className="px-5 pb-4 pt-5">
+          <Logo />
+        </div>
+        <nav className="flex-1 space-y-0.5 px-3">
+          {NAV.map((n) => (
+            <button
+              key={n.id}
+              onClick={() => setTab(n.id)}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition ${
+                tab === n.id ? "bg-sunken font-medium text-ink" : "text-ink-2 hover:bg-canvas"
+              }`}
+            >
+              <n.icon size={16} strokeWidth={tab === n.id ? 2.2 : 1.8} />
+              {n.label}
+              {n.id === "contracts" && openCount > 0 && (
+                <span className="ml-auto rounded-md bg-accent-soft px-1.5 text-[11px] font-semibold text-accent">{openCount}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="m-3 rounded-xl border border-line p-3">
+          <div className="flex items-center gap-2.5">
+            <Avatar name={me.name} rank={me.rank} />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{me.name}</div>
+              <div className="truncate text-xs text-muted">
+                {RANK_TITLE[me.rank]}
+                {myCrew ? ` · ${myCrew.name}` : ""}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="flex items-center gap-3 text-sm">
-          <span title="Kills">👟 {me.kills}</span>
-          <span className="rounded-full bg-amber-400 px-3 py-1 font-bold text-black" title="Crunch Coins">
-            🪙 {me.coins}
-          </span>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Stat icon={Coins} label="Coins" value={me.coins.toLocaleString()} accent />
+            <Stat icon={Footprints} label="Kills" value={me.kills.toLocaleString()} />
+          </div>
           <button
-            className="text-xs text-stone-500 hover:text-stone-300"
             onClick={() => {
               localStorage.removeItem(ME_KEY);
               setMe(null);
             }}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted hover:bg-canvas hover:text-ink"
           >
-            log out
+            <LogOut size={12} /> Sign out
           </button>
         </div>
-      </header>
+      </aside>
 
-      {/* tabs */}
-      <nav className="flex gap-1 border-b border-stone-800 px-2 text-sm">
-        {(
-          [
-            ["map", "🗺️ Map"],
-            ["contracts", "📜 Contracts"],
-            ["feed", "📸 Kill Feed"],
-            ["crews", "🛡️ Crews"],
-            ["ranks", "🏆 Ranks"],
-          ] as [Tab, string][]
-        ).map(([t, label]) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`px-3 py-2 ${tab === t ? "border-b-2 border-amber-400 text-amber-400" : "text-stone-400 hover:text-stone-200"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      {/* mobile top bar */}
+      <header className="flex items-center justify-between border-b border-line bg-surface px-4 py-2.5 md:hidden">
+        <Logo small />
+        <div className="flex items-center gap-2 text-sm">
+          <span className="flex items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 font-semibold text-accent">
+            <Coins size={14} /> {me.coins}
+          </span>
+        </div>
+      </header>
 
       <main className="relative min-h-0 flex-1">
         {tab === "map" && (
@@ -217,35 +274,45 @@ export default function Home() {
               onPostContract={(h) => setPostAt(h)}
               onOpenContract={(c) => setOpenContract(c)}
             />
-            <div className="absolute left-3 top-3 z-[1000] space-y-1 rounded-lg bg-stone-900/90 p-3 text-xs shadow-lg">
-              <div className="mb-1 font-bold">{visibleHotspots.length.toLocaleString()} roach hotspots</div>
-              {(Object.keys(SOURCE_LABEL) as Hotspot["source"][]).map((s) => (
-                <label key={s} className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={layers[s]}
-                    onChange={(e) => setLayers({ ...layers, [s]: e.target.checked })}
-                  />
-                  <span className="inline-block h-3 w-3 rounded-full" style={{ background: SOURCE_COLOR[s] }} />
-                  {SOURCE_LABEL[s]} ({hotspots.filter((h) => h.source === s).length})
-                </label>
-              ))}
-              <div className="flex items-center gap-2 pt-1">
-                <span className="inline-block h-3 w-3 rounded-full border-2 border-yellow-300" /> Has an open contract
+            {/* layers panel */}
+            <div className="card absolute left-4 top-4 z-[1000] w-64 p-4 shadow-[0_4px_20px_rgba(27,26,23,0.08)]">
+              <div className="eyebrow">Roach hotspots</div>
+              <div className="mt-1 text-2xl font-semibold tracking-tight">{visibleHotspots.length.toLocaleString()}</div>
+              <div className="mt-3 space-y-1">
+                {(Object.keys(SOURCE_LABEL) as Hotspot["source"][]).map((s) => (
+                  <label
+                    key={s}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1 text-[13px] hover:bg-canvas"
+                  >
+                    <input
+                      type="checkbox"
+                      className="accent-[#d9531e]"
+                      checked={layers[s]}
+                      onChange={(e) => setLayers({ ...layers, [s]: e.target.checked })}
+                    />
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: SOURCE_COLOR[s] }} />
+                    <span className={layers[s] ? "text-ink" : "text-muted"}>{SOURCE_LABEL[s]}</span>
+                    <span className="ml-auto tabular-nums text-muted">{(counts[s] ?? 0).toLocaleString()}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="mt-3 flex items-center gap-2 border-t border-line pt-3 text-[12px] text-muted">
+                <span className="inline-block h-3 w-3 rounded-full border-2 border-ink bg-[#e8893a]" />
+                Open contract at this spot
               </div>
             </div>
-            <div className="absolute bottom-6 left-1/2 z-[1000] flex -translate-x-1/2 gap-2">
+            {/* actions */}
+            <div className="absolute bottom-6 left-1/2 z-[1000] flex -translate-x-1/2 gap-2 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_8px_30px_rgba(27,26,23,0.12)]">
               <button
                 onClick={() => setReportMode((v) => !v)}
-                className={`rounded-full px-5 py-3 font-bold shadow-xl ${reportMode ? "bg-green-400 text-black" : "bg-amber-400 text-black"}`}
+                className={`btn ${reportMode ? "bg-good text-white" : "btn-secondary border-transparent"}`}
               >
-                {reportMode ? "👆 Tap the map where you saw them" : "🪳 Report a sighting (+2🪙)"}
+                <MapPin size={15} />
+                {reportMode ? "Click the map to drop a pin" : "Report sighting"}
+                {!reportMode && <span className="text-xs text-muted">+2</span>}
               </button>
-              <button
-                onClick={() => setPostAt("none")}
-                className="rounded-full bg-stone-100 px-5 py-3 font-bold text-black shadow-xl"
-              >
-                📜 Post contract
+              <button onClick={() => setPostAt("none")} className="btn btn-primary">
+                <Plus size={15} /> New contract
               </button>
             </div>
           </div>
@@ -281,13 +348,13 @@ export default function Home() {
             onCreate={async (name, borough, motto) => {
               const c = await rpc("create_crew", { p_profile: me.id, p_name: name, p_borough: borough, p_motto: motto });
               if (c) {
-                flash("🛡️ Crew founded. You're the Captain now.");
+                flash("Crew founded. You're the Captain now.");
                 refresh();
               }
             }}
             onJoin={async (crew) => {
               await rpc("join_crew", { p_profile: me.id, p_crew: crew.id });
-              flash(`🛡️ Joined ${crew.name}`);
+              flash(`Joined ${crew.name}`);
               refresh();
             }}
           />
@@ -295,6 +362,20 @@ export default function Home() {
 
         {tab === "ranks" && <Ranks hunters={hunters} crews={crews} meId={me.id} />}
       </main>
+
+      {/* mobile bottom nav */}
+      <nav className="flex border-t border-line bg-surface md:hidden">
+        {NAV.map((n) => (
+          <button
+            key={n.id}
+            onClick={() => setTab(n.id)}
+            className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${tab === n.id ? "text-accent" : "text-muted"}`}
+          >
+            <n.icon size={18} />
+            {n.label}
+          </button>
+        ))}
+      </nav>
 
       {/* modals */}
       {sighting && (
@@ -309,7 +390,7 @@ export default function Home() {
               p_severity: severity,
             });
             if (h) {
-              flash("🪳 Sighting logged. +2 Crunch Coins");
+              flash("Sighting logged. +2 coins");
               setSighting(null);
               loadHotspots();
               refresh();
@@ -329,7 +410,7 @@ export default function Home() {
               ...args,
             });
             if (c) {
-              flash(me.rank === "supreme" ? "👑 Main Contract issued to the city" : "📜 Contract posted");
+              flash(me.rank === "supreme" ? "Main contract issued." : "Contract posted.");
               setPostAt(null);
               refresh();
             }
@@ -368,7 +449,7 @@ export default function Home() {
               const path = `${me.id}/${Date.now()}-${file.name.replace(/[^a-z0-9.]/gi, "_")}`;
               const up = await supabase.storage.from("proofs").upload(path, file);
               if (up.error) {
-                flash(`❌ Upload failed: ${up.error.message}`);
+                flash(`Upload failed: ${up.error.message}`, true);
                 return;
               }
               url = supabase.storage.from("proofs").getPublicUrl(path).data.publicUrl;
@@ -381,7 +462,7 @@ export default function Home() {
               p_caption: caption,
             });
             if (pr) {
-              flash(`💥 Contract complete! +${proofFor.contract.reward + Math.min(kills, 50)} Crunch Coins`);
+              flash(`Contract complete. +${proofFor.contract.reward + Math.min(kills, 50)} coins`);
               setProofFor(null);
               setTab("feed");
               refresh();
@@ -391,73 +472,117 @@ export default function Home() {
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-[3000] -translate-x-1/2 rounded-full bg-stone-100 px-5 py-2 font-semibold text-black shadow-2xl">
-          {toast}
+        <div
+          className={`fixed bottom-24 left-1/2 z-[3000] flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium shadow-[0_8px_30px_rgba(27,26,23,0.18)] ${
+            toast.bad ? "bg-[#b4321f] text-white" : "bg-ink text-white"
+          }`}
+        >
+          {toast.bad ? <X size={15} /> : <Check size={15} />}
+          {toast.msg}
         </div>
       )}
     </div>
   );
 }
 
-// ================= screens =================
+// ================= primitives =================
 
-function JoinScreen({ onJoin, hotspotCount }: { onJoin: (name: string, code: string) => void; hotspotCount: number }) {
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [showCode, setShowCode] = useState(false);
+function Logo({ small }: { small?: boolean }) {
   return (
-    <div className="grid min-h-screen place-items-center bg-stone-950 p-6 text-stone-100">
-      <div className="w-full max-w-md space-y-6 text-center">
-        <div className="text-7xl">🪳👟</div>
-        <h1 className="text-4xl font-black tracking-tight text-amber-400">ROACH HUNTER NYC</h1>
-        <p className="text-stone-300">
-          The city has <b className="text-amber-400">{hotspotCount.toLocaleString()}</b> known roach hotspots. Take
-          contracts, crunch roaches, earn Crunch Coins, and rise through the ranks.
-        </p>
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (name.trim()) onJoin(name.trim(), code.trim());
-          }}
-        >
-          <input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your hunter name"
-            className="w-full rounded-lg border border-stone-700 bg-stone-900 px-4 py-3 text-lg outline-none focus:border-amber-400"
-          />
-          {showCode && (
-            <input
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="Supreme code"
-              type="password"
-              className="w-full rounded-lg border border-amber-700 bg-stone-900 px-4 py-3 outline-none focus:border-amber-400"
-            />
-          )}
-          <button className="w-full rounded-lg bg-amber-400 py-3 text-lg font-black text-black hover:bg-amber-300">
-            JOIN THE HUNT
-          </button>
-        </form>
-        <button onClick={() => setShowCode((v) => !v)} className="text-xs text-stone-600 hover:text-amber-400">
-          👑 I am the Supreme
-        </button>
+    <div className="flex items-center gap-2">
+      <div className={`grid place-items-center rounded-lg bg-accent text-white ${small ? "h-7 w-7" : "h-8 w-8"}`}>
+        <Bug size={small ? 15 : 17} strokeWidth={2.2} />
+      </div>
+      <div className="leading-tight">
+        <div className="text-[15px] font-semibold tracking-tight">Roach Hunter</div>
+        {!small && <div className="text-[11px] text-muted">New York City</div>}
+      </div>
+    </div>
+  );
+}
+
+function Avatar({ name, rank }: { name: string; rank: Profile["rank"] }) {
+  const initials = name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+  return (
+    <div className="relative">
+      <div className="grid h-9 w-9 place-items-center rounded-full bg-sunken text-xs font-semibold text-ink-2">{initials}</div>
+      {rank !== "hunter" && (
+        <div className="absolute -bottom-0.5 -right-0.5 grid h-4 w-4 place-items-center rounded-full border-2 border-surface bg-accent text-white">
+          {rank === "supreme" ? <Crown size={8} /> : <Shield size={8} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Stat({ icon: Icon, label, value, accent }: { icon: LucideIcon; label: string; value: string; accent?: boolean }) {
+  return (
+    <div className={`rounded-lg px-2.5 py-2 ${accent ? "bg-accent-soft" : "bg-canvas"}`}>
+      <div className="flex items-center gap-1 text-[11px] text-muted">
+        <Icon size={11} /> {label}
+      </div>
+      <div className={`text-sm font-semibold tabular-nums ${accent ? "text-accent" : ""}`}>{value}</div>
+    </div>
+  );
+}
+
+function PageShell({
+  title,
+  subtitle,
+  action,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-5 py-8 md:px-10">
+        <div className="mb-6 flex items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+            {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+          </div>
+          {action}
+        </div>
+        {children}
       </div>
     </div>
   );
 }
 
 function TierBadge({ tier }: { tier: Contract["tier"] }) {
-  const s = {
-    main: "bg-amber-400 text-black",
-    crew: "bg-sky-500 text-black",
-    open: "bg-stone-700 text-stone-100",
+  const cfg = {
+    main: { cls: "bg-accent-soft text-accent", label: "Main", icon: Crown },
+    crew: { cls: "bg-info-soft text-info", label: "Crew", icon: Shield },
+    open: { cls: "bg-sunken text-ink-2", label: "Open", icon: Swords },
   }[tier];
-  const label = { main: "👑 MAIN", crew: "🛡️ CREW", open: "OPEN" }[tier];
-  return <span className={`rounded px-2 py-0.5 text-[10px] font-black ${s}`}>{label}</span>;
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${cfg.cls}`}>
+      <cfg.icon size={11} /> {cfg.label}
+    </span>
+  );
 }
+
+function KindTag({ c }: { c: Contract }) {
+  const Icon = KIND_ICON[c.kind];
+  return (
+    <span className="inline-flex items-center gap-1 text-[12px] text-muted">
+      <Icon size={12} />
+      {KIND_LABEL[c.kind]}
+      {c.kind === "kill" ? ` · ${c.target_count} roaches` : ""}
+    </span>
+  );
+}
+
+// ================= screens =================
 
 function ContractBoard(props: {
   me: Profile;
@@ -469,109 +594,132 @@ function ContractBoard(props: {
   onProof: (claim: Claim, c: Contract) => void;
   onPost: () => void;
 }) {
-  const open = props.contracts.filter((c) => c.status === "open");
-  const sections: [string, Contract[]][] = [
-    ["👑 Main Contracts from the Supreme", open.filter((c) => c.tier === "main")],
-    ["🛡️ Crew Contracts", open.filter((c) => c.tier === "crew")],
-    ["🪳 Open Bounties", open.filter((c) => c.tier === "open")],
-  ];
+  const [filter, setFilter] = useState<"all" | Contract["tier"]>("all");
+  const open = props.contracts.filter((c) => c.status === "open" && (filter === "all" || c.tier === filter));
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-black">Contract Board</h2>
-          <button onClick={props.onPost} className="rounded-lg bg-amber-400 px-4 py-2 font-bold text-black">
-            + Post contract
+    <PageShell
+      title="Contracts"
+      subtitle="Main contracts come from the Supreme. Captains post for their crews. Anyone can put up a bounty."
+      action={
+        <button onClick={props.onPost} className="btn btn-primary shrink-0">
+          <Plus size={15} /> New contract
+        </button>
+      }
+    >
+      <div className="mb-4 inline-flex rounded-lg border border-line bg-surface p-0.5 text-sm">
+        {(["all", "main", "crew", "open"] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`rounded-md px-3 py-1 capitalize ${filter === f ? "bg-sunken font-medium text-ink" : "text-muted hover:text-ink"}`}
+          >
+            {f}
           </button>
-        </div>
-        {sections.map(([title, list]) => (
-          <section key={title} className="space-y-2">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-stone-400">{title}</h3>
-            {list.length === 0 && <div className="text-sm text-stone-600">Nothing here yet.</div>}
-            {list.map((c) => {
-              const claim = props.claimFor(c.id);
-              const crewLocked = c.tier === "crew" && c.crew_id !== props.me.crew_id;
-              return (
-                <div
-                  key={c.id}
-                  className={`rounded-xl border p-4 ${c.tier === "main" ? "border-amber-400/60 bg-amber-400/5" : "border-stone-800 bg-stone-900"}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <button onClick={() => props.onOpen(c)} className="text-left">
-                      <div className="flex items-center gap-2">
-                        <TierBadge tier={c.tier} />
-                        <span className="text-xs text-stone-400">
-                          {KIND_EMOJI[c.kind]} {c.kind.toUpperCase()}
-                          {c.kind === "kill" ? ` ×${c.target_count}` : ""}
-                        </span>
-                      </div>
-                      <div className="mt-1 font-bold">{c.title}</div>
-                      <div className="text-xs text-stone-400">
-                        by {c.issuer?.name}
-                        {c.crew ? ` · ${c.crew.name}` : ""}
-                        {c.hotspot?.address ? ` · 📍 ${c.hotspot.address}, ${c.hotspot.borough ?? ""}` : ""}
-                        {c.kind === "rally" && c.rally_at ? ` · 🗓️ ${new Date(c.rally_at).toLocaleString()}` : ""}
-                        {c.kind === "rally" ? ` · ${props.rsvpCounts[c.id] ?? 0} going` : ""}
-                      </div>
-                    </button>
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      <span className="font-black text-amber-400">{c.reward} 🪙</span>
-                      {!claim && !crewLocked && (
-                        <button onClick={() => props.onAccept(c)} className="rounded bg-stone-100 px-3 py-1 text-sm font-bold text-black">
-                          {c.kind === "rally" ? "I'm in" : "Accept"}
-                        </button>
-                      )}
-                      {crewLocked && !claim && <span className="text-xs text-stone-500">crew only</span>}
-                      {claim?.status === "active" && (
-                        <button onClick={() => props.onProof(claim, c)} className="rounded bg-green-400 px-3 py-1 text-sm font-bold text-black">
-                          📸 Submit proof
-                        </button>
-                      )}
-                      {claim?.status === "done" && <span className="text-sm text-green-400">✅ Done</span>}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
         ))}
       </div>
-    </div>
+      <div className="card divide-y divide-line overflow-hidden">
+        {open.length === 0 && <div className="p-10 text-center text-sm text-muted">No open contracts here yet.</div>}
+        {open.map((c) => {
+          const claim = props.claimFor(c.id);
+          const crewLocked = c.tier === "crew" && c.crew_id !== props.me.crew_id;
+          return (
+            <div key={c.id} className="flex items-center gap-4 px-5 py-4 transition hover:bg-canvas/60">
+              <button onClick={() => props.onOpen(c)} className="min-w-0 flex-1 text-left">
+                <div className="flex flex-wrap items-center gap-2">
+                  <TierBadge tier={c.tier} />
+                  <KindTag c={c} />
+                </div>
+                <div className="mt-1.5 truncate font-medium">{c.title}</div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted">
+                  <span>by {c.issuer?.name}</span>
+                  {c.hotspot?.address && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin size={11} />
+                      {c.hotspot.address}, {c.hotspot.borough}
+                    </span>
+                  )}
+                  {c.kind === "rally" && (
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar size={11} />
+                      {c.rally_at ? new Date(c.rally_at).toLocaleDateString() : "TBD"} · {props.rsvpCounts[c.id] ?? 0} going
+                    </span>
+                  )}
+                </div>
+              </button>
+              <div className="flex shrink-0 items-center gap-3">
+                <div className="text-right">
+                  <div className="text-sm font-semibold tabular-nums">{c.reward}</div>
+                  <div className="text-[11px] text-muted">coins</div>
+                </div>
+                <div className="w-32 text-right">
+                  {!claim && !crewLocked && (
+                    <button onClick={() => props.onAccept(c)} className="btn btn-secondary w-full">
+                      {c.kind === "rally" ? "RSVP" : "Accept"}
+                    </button>
+                  )}
+                  {crewLocked && !claim && <span className="text-xs text-muted">{c.crew?.name} only</span>}
+                  {claim?.status === "active" && (
+                    <button onClick={() => props.onProof(claim, c)} className="btn w-full bg-good text-white hover:opacity-90">
+                      <Camera size={14} /> Submit proof
+                    </button>
+                  )}
+                  {claim?.status === "done" && (
+                    <span className="inline-flex items-center gap-1 text-sm font-medium text-good">
+                      <Check size={14} /> Completed
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </PageShell>
   );
 }
 
 function KillFeed({ proofs, onStomp }: { proofs: Proof[]; onStomp: (p: Proof) => void }) {
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="mx-auto grid max-w-3xl gap-4 sm:grid-cols-2">
-        {proofs.length === 0 && (
-          <div className="col-span-full py-20 text-center text-stone-500">No kills yet. Be the first. 👟</div>
-        )}
+    <PageShell title="Kill feed" subtitle="Every kill is sworn on the slipper. Stomp the ones you respect.">
+      {proofs.length === 0 && (
+        <div className="card grid place-items-center gap-2 p-16 text-center">
+          <Footprints className="text-muted" />
+          <div className="font-medium">No kills yet</div>
+          <div className="text-sm text-muted">Accept a contract and be the first on the board.</div>
+        </div>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {proofs.map((p) => (
-          <div key={p.id} className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+          <div key={p.id} className="card overflow-hidden">
             {p.photo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={p.photo_url} alt="proof" className="aspect-square w-full object-cover" />
+              <img src={p.photo_url} alt="proof" className="aspect-[4/3] w-full object-cover" />
             ) : (
-              <div className="grid aspect-square place-items-center text-6xl">🪳💥</div>
-            )}
-            <div className="space-y-1 p-3">
-              <div className="font-bold">
-                {p.hunter?.name} crunched {p.kill_count} 🪳
+              <div className="grid aspect-[4/3] place-items-center bg-sunken">
+                <Bug size={36} className="text-line-strong" />
               </div>
-              <div className="text-xs text-stone-400">{p.claim?.contract?.title}</div>
-              {p.caption && <div className="text-sm">&ldquo;{p.caption}&rdquo;</div>}
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[10px] text-stone-500">🩴 Sworn on the slipper</span>
-                <button onClick={() => onStomp(p)} className="rounded-full bg-stone-800 px-3 py-1 text-sm hover:bg-stone-700">
-                  👟 Stomp {p.stomps}
+            )}
+            <div className="p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="truncate font-medium">{p.hunter?.name}</div>
+                <div className="shrink-0 text-sm font-semibold text-accent tabular-nums">{p.kill_count} kills</div>
+              </div>
+              <div className="mt-0.5 truncate text-xs text-muted">{p.claim?.contract?.title}</div>
+              {p.caption && <div className="mt-2 text-sm text-ink-2">&ldquo;{p.caption}&rdquo;</div>}
+              <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
+                <span className="text-[11px] text-muted">Sworn on the slipper</span>
+                <button
+                  onClick={() => onStomp(p)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium hover:border-accent hover:text-accent"
+                >
+                  <ThumbsUp size={12} /> {p.stomps}
                 </button>
               </div>
             </div>
           </div>
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -585,109 +733,120 @@ function CrewsTab(props: {
   const [borough, setBorough] = useState("Manhattan");
   const [motto, setMotto] = useState("");
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <h2 className="text-xl font-black">Crews</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {props.crews.map((c) => (
-            <div key={c.id} className="rounded-xl border border-stone-800 bg-stone-900 p-4">
-              <div className="font-bold">{c.name}</div>
-              <div className="text-xs text-stone-400">
-                {c.borough} · {c.members} members · {c.kills} kills
+    <PageShell title="Crews" subtitle="Hunt together. Captains post crew-only contracts.">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {props.crews.map((c) => (
+          <div key={c.id} className="card p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="font-medium">{c.name}</div>
+                <div className="text-xs text-muted">{c.borough}</div>
               </div>
-              {c.motto && <div className="mt-1 text-sm italic text-stone-300">&ldquo;{c.motto}&rdquo;</div>}
-              <div className="mt-3">
-                {props.me.crew_id === c.id ? (
-                  <span className="text-sm text-green-400">Your crew</span>
-                ) : props.me.rank === "captain" ? null : (
-                  <button onClick={() => props.onJoin(c)} className="rounded bg-stone-100 px-3 py-1 text-sm font-bold text-black">
-                    Join
-                  </button>
-                )}
-              </div>
+              {props.me.crew_id === c.id ? (
+                <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Your crew</span>
+              ) : props.me.rank === "captain" ? null : (
+                <button onClick={() => props.onJoin(c)} className="btn btn-secondary px-3 py-1 text-xs">
+                  Join
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-        {props.me.rank !== "captain" && (
-          <form
-            className="space-y-2 rounded-xl border border-dashed border-stone-700 p-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (name.trim()) props.onCreate(name, borough, motto);
-            }}
-          >
-            <div className="font-bold">Found a crew and become Captain</div>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Crew name" className="input" />
-            <select value={borough} onChange={(e) => setBorough(e.target.value)} className="input">
+            {c.motto && <div className="mt-3 text-sm text-ink-2">&ldquo;{c.motto}&rdquo;</div>}
+            <div className="mt-4 flex gap-5 border-t border-line pt-3 text-xs text-muted">
+              <span>
+                <b className="text-ink">{c.members}</b> members
+              </span>
+              <span>
+                <b className="text-ink">{c.kills}</b> kills
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      {props.me.rank !== "captain" && (
+        <form
+          className="card mt-6 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) props.onCreate(name, borough, motto);
+          }}
+        >
+          <div className="font-medium">Start a crew</div>
+          <div className="text-sm text-muted">You&apos;ll become its Captain.</div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Crew name" className="input mt-0" />
+            <select value={borough} onChange={(e) => setBorough(e.target.value)} className="input mt-0">
               {["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"].map((b) => (
                 <option key={b}>{b}</option>
               ))}
             </select>
-            <input value={motto} onChange={(e) => setMotto(e.target.value)} placeholder="Battle cry" className="input" />
-            <button className="rounded bg-amber-400 px-4 py-2 font-bold text-black">Found crew</button>
-          </form>
-        )}
-      </div>
-    </div>
+            <input value={motto} onChange={(e) => setMotto(e.target.value)} placeholder="Battle cry" className="input mt-0" />
+          </div>
+          <button className="btn btn-primary mt-4">Found crew</button>
+        </form>
+      )}
+    </PageShell>
   );
 }
 
 function Ranks({ hunters, crews, meId }: { hunters: Profile[]; crews: Crew[]; meId: string }) {
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-2">
-        <section>
-          <h2 className="mb-2 text-xl font-black">🏆 Top Hunters</h2>
-          <ol className="space-y-1">
+    <PageShell title="Leaderboard" subtitle="Ranked by confirmed kills.">
+      <div className="grid gap-6 md:grid-cols-[3fr_2fr]">
+        <section className="card overflow-hidden">
+          <div className="eyebrow border-b border-line px-5 py-3">Hunters</div>
+          <ol className="divide-y divide-line">
             {hunters.map((h, i) => (
-              <li
-                key={h.id}
-                className={`flex items-center justify-between rounded-lg px-3 py-2 ${h.id === meId ? "bg-amber-400/20" : "bg-stone-900"}`}
-              >
-                <span>
-                  <span className="mr-2 text-stone-500">#{i + 1}</span>
-                  {h.rank === "supreme" ? "👑 " : h.rank === "captain" ? "🎖️ " : ""}
-                  {h.name}
-                </span>
-                <span className="text-sm text-stone-300">
-                  👟 {h.kills} · 🪙 {h.coins}
-                </span>
+              <li key={h.id} className={`flex items-center gap-3 px-5 py-3 ${h.id === meId ? "bg-accent-soft/60" : ""}`}>
+                <span className={`w-6 text-sm tabular-nums ${i < 3 ? "font-semibold text-accent" : "text-muted"}`}>{i + 1}</span>
+                <Avatar name={h.name} rank={h.rank} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{h.name}</div>
+                  <div className="text-xs text-muted">{RANK_TITLE[h.rank]}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-sm font-semibold tabular-nums">{h.kills}</div>
+                  <div className="text-[11px] text-muted tabular-nums">{h.coins.toLocaleString()} coins</div>
+                </div>
               </li>
             ))}
           </ol>
         </section>
-        <section>
-          <h2 className="mb-2 text-xl font-black">🛡️ Top Crews</h2>
-          <ol className="space-y-1">
+        <section className="card h-fit overflow-hidden">
+          <div className="eyebrow border-b border-line px-5 py-3">Crews</div>
+          <ol className="divide-y divide-line">
             {crews.map((c, i) => (
-              <li key={c.id} className="flex items-center justify-between rounded-lg bg-stone-900 px-3 py-2">
-                <span>
-                  <span className="mr-2 text-stone-500">#{i + 1}</span>
-                  {c.name} <span className="text-xs text-stone-500">{c.borough}</span>
-                </span>
-                <span className="text-sm text-stone-300">👟 {c.kills}</span>
+              <li key={c.id} className="flex items-center gap-3 px-5 py-3">
+                <span className={`w-6 text-sm tabular-nums ${i < 3 ? "font-semibold text-accent" : "text-muted"}`}>{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{c.name}</div>
+                  <div className="text-xs text-muted">{c.borough}</div>
+                </div>
+                <div className="text-sm font-semibold tabular-nums">{c.kills}</div>
               </li>
             ))}
           </ol>
         </section>
       </div>
-    </div>
+    </PageShell>
   );
 }
 
 // ================= modals =================
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, subtitle, onClose, children }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-[2000] grid place-items-center bg-black/70 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[2000] grid place-items-center bg-[#1b1a17]/30 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-5 text-stone-100"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[0_20px_60px_rgba(27,26,23,0.2)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-black">{title}</h3>
-          <button onClick={onClose} className="text-stone-400 hover:text-white">
-            ✕
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-sm text-muted">{subtitle}</p>}
+          </div>
+          <button onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-canvas hover:text-ink">
+            <X size={18} />
           </button>
         </div>
         {children}
@@ -696,41 +855,56 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-[13px] font-medium text-ink-2">
+      {label}
+      {children}
+    </label>
+  );
+}
+
 function SightingModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (note: string, sev: number) => void }) {
   const [note, setNote] = useState("");
   const [sev, setSev] = useState(2);
   return (
-    <Modal title="🪳 Report a sighting" onClose={onClose}>
+    <Modal title="Report a sighting" subtitle="Drop a pin so other hunters know where to go." onClose={onClose}>
       <form
-        className="space-y-3"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           onSubmit(note, sev);
         }}
       >
-        <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="What did you see? e.g. 5 big ones near the trash cans"
-          className="input h-24"
-        />
-        <div>
-          <div className="mb-1 text-sm text-stone-400">How bad?</div>
-          <div className="flex gap-2">
+        <Field label="What did you see?">
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Five big ones near the trash cans"
+            className="input h-24 resize-none"
+          />
+        </Field>
+        <Field label="Severity">
+          <div className="mt-1.5 grid grid-cols-5 gap-1.5">
             {[1, 2, 3, 4, 5].map((n) => (
               <button
                 type="button"
                 key={n}
                 onClick={() => setSev(n)}
-                className={`flex-1 rounded py-2 ${sev === n ? "bg-amber-400 text-black" : "bg-stone-800"}`}
+                className={`rounded-lg border py-2 text-sm font-medium ${
+                  sev === n ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:border-line-strong"
+                }`}
               >
-                {"🪳".repeat(n > 3 ? 3 : n)}
-                {n > 3 ? "+" : ""}
+                {n}
               </button>
             ))}
           </div>
-        </div>
-        <button className="w-full rounded-lg bg-amber-400 py-2 font-bold text-black">Drop the pin</button>
+          <div className="mt-1 flex justify-between text-[11px] font-normal text-muted">
+            <span>A couple</span>
+            <span>Infestation</span>
+          </div>
+        </Field>
+        <button className="btn btn-primary w-full py-2.5">Drop the pin</button>
       </form>
     </Modal>
   );
@@ -750,17 +924,22 @@ function PostContractModal(props: {
   }) => void;
 }) {
   const h = props.hotspot;
+  const place = h ? (h.name && h.source === "dohmh" ? h.name : h.address) : "";
   const [kind, setKind] = useState<Contract["kind"]>("kill");
-  const [title, setTitle] = useState(h ? `Clear out ${h.name ?? h.address}` : "");
+  const [title, setTitle] = useState(h ? `Clear out ${place}` : "");
   const [desc, setDesc] = useState(h?.note ?? "");
   const [reward, setReward] = useState(props.me.rank === "supreme" ? 100 : 10);
   const [target, setTarget] = useState(5);
   const [rallyAt, setRallyAt] = useState("");
-  const tier = props.me.rank === "supreme" ? "👑 Main Contract" : props.me.rank === "captain" ? "🛡️ Crew Contract" : "🪳 Open Bounty";
+  const tier = props.me.rank === "supreme" ? "Main contract" : props.me.rank === "captain" ? "Crew contract" : "Open bounty";
   return (
-    <Modal title={`Post ${tier}`} onClose={props.onClose}>
+    <Modal
+      title={`New ${tier.toLowerCase()}`}
+      subtitle={props.me.rank === "supreme" ? "Issued by the Supreme. Free to post." : `Reward comes out of your ${props.me.coins} coins.`}
+      onClose={props.onClose}
+    >
       <form
-        className="space-y-3"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           props.onSubmit({
@@ -774,54 +953,59 @@ function PostContractModal(props: {
         }}
       >
         {h && (
-          <div className="rounded bg-stone-800 p-2 text-xs">
-            📍 {h.name} · {h.address}, {h.borough}
+          <div className="flex items-start gap-2 rounded-lg bg-canvas p-3 text-[13px]">
+            <MapPin size={14} className="mt-0.5 shrink-0 text-accent" />
+            <div>
+              <div className="font-medium">{h.name}</div>
+              <div className="text-muted">
+                {h.address}, {h.borough}
+              </div>
+            </div>
           </div>
         )}
-        <div className="flex gap-2">
-          {(["kill", "report", "rally"] as const).map((k) => (
-            <button
-              type="button"
-              key={k}
-              onClick={() => {
-                setKind(k);
-                if (h) {
-                  const place = h.name && h.source === "dohmh" ? h.name : h.address;
-                  setTitle(
-                    k === "kill" ? `Clear out ${place}` : k === "report" ? `Report ${place} to 311` : `Anti-roach rally at ${place}`,
-                  );
-                }
-              }}
-              className={`flex-1 rounded py-2 text-sm font-bold ${kind === k ? "bg-amber-400 text-black" : "bg-stone-800"}`}
-            >
-              {KIND_EMOJI[k]} {k}
-            </button>
-          ))}
+        <div className="grid grid-cols-3 gap-1.5">
+          {(["kill", "report", "rally"] as const).map((k) => {
+            const Icon = KIND_ICON[k];
+            return (
+              <button
+                type="button"
+                key={k}
+                onClick={() => {
+                  setKind(k);
+                  if (h) setTitle(k === "kill" ? `Clear out ${place}` : k === "report" ? `Report ${place} to 311` : `Anti-roach rally at ${place}`);
+                }}
+                className={`flex flex-col items-center gap-1 rounded-lg border py-2.5 text-[13px] font-medium ${
+                  kind === k ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:border-line-strong"
+                }`}
+              >
+                <Icon size={16} />
+                {KIND_LABEL[k]}
+              </button>
+            );
+          })}
         </div>
-        <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Contract title" className="input" />
-        <textarea value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Details" className="input h-20" />
-        <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-stone-400">
-            Reward 🪙
+        <Field label="Title">
+          <input required value={title} onChange={(e) => setTitle(e.target.value)} className="input" />
+        </Field>
+        <Field label="Details">
+          <textarea value={desc} onChange={(e) => setDesc(e.target.value)} className="input h-20 resize-none" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Reward (coins)">
             <input type="number" min={0} value={reward} onChange={(e) => setReward(+e.target.value)} className="input" />
-          </label>
+          </Field>
           {kind === "kill" && (
-            <label className="text-xs text-stone-400">
-              Roaches to crunch
+            <Field label="Roaches to kill">
               <input type="number" min={1} value={target} onChange={(e) => setTarget(+e.target.value)} className="input" />
-            </label>
+            </Field>
           )}
           {kind === "rally" && (
-            <label className="text-xs text-stone-400">
-              When
+            <Field label="When">
               <input type="datetime-local" value={rallyAt} onChange={(e) => setRallyAt(e.target.value)} className="input" />
-            </label>
+            </Field>
           )}
         </div>
-        {props.me.rank !== "supreme" && (
-          <div className="text-xs text-stone-500">The reward is staked from your coins ({props.me.coins} 🪙 available).</div>
-        )}
-        <button className="w-full rounded-lg bg-amber-400 py-2 font-bold text-black">Issue contract</button>
+        <button className="btn btn-primary w-full py-2.5">Publish contract</button>
       </form>
     </Modal>
   );
@@ -840,55 +1024,69 @@ function ContractModal(props: {
   const c = props.contract;
   const crewLocked = c.tier === "crew" && c.crew_id !== props.me.crew_id;
   return (
-    <Modal title={`${KIND_EMOJI[c.kind]} ${c.title}`} onClose={props.onClose}>
-      <div className="space-y-3 text-sm">
+    <Modal title={c.title} subtitle={`Issued by ${c.issuer?.name}${c.crew ? ` for ${c.crew.name}` : ""}`} onClose={props.onClose}>
+      <div className="space-y-4 text-sm">
         <div className="flex items-center gap-2">
           <TierBadge tier={c.tier} />
-          <span className="font-black text-amber-400">{c.reward} 🪙</span>
-          {c.kind === "kill" && <span className="text-stone-400">crunch {c.target_count} roaches</span>}
+          <KindTag c={c} />
+          <span className="ml-auto font-semibold text-accent">{c.reward} coins</span>
         </div>
-        <div className="text-stone-400">
-          Issued by {c.issuer?.name}
-          {c.crew ? ` for ${c.crew.name}` : ""}
-        </div>
-        {c.description && <p>{c.description}</p>}
+        {c.description && <p className="leading-relaxed text-ink-2">{c.description}</p>}
         {c.hotspot && (
-          <div className="rounded bg-stone-800 p-2">
-            📍 {c.hotspot.name} · {c.hotspot.address}, {c.hotspot.borough}
-            <a
-              className="ml-2 text-amber-400 underline"
-              target="_blank"
-              href={`https://www.google.com/maps/dir/?api=1&destination=${c.hotspot.lat},${c.hotspot.lng}`}
-            >
-              directions
-            </a>
-          </div>
+          <a
+            target="_blank"
+            href={`https://www.google.com/maps/dir/?api=1&destination=${c.hotspot.lat},${c.hotspot.lng}`}
+            className="flex items-center gap-2 rounded-lg border border-line p-3 hover:border-line-strong"
+          >
+            <MapPin size={15} className="shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium">{c.hotspot.name}</div>
+              <div className="truncate text-xs text-muted">
+                {c.hotspot.address}, {c.hotspot.borough}
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-0.5 text-xs text-muted">
+              Directions <ArrowUpRight size={12} />
+            </span>
+          </a>
         )}
         {c.kind === "report" && (
-          <a className="block text-amber-400 underline" target="_blank" href="https://portal.311.nyc.gov/">
-            📞 Open NYC 311 to file the report
+          <a
+            className="flex items-center gap-2 rounded-lg border border-line p-3 hover:border-line-strong"
+            target="_blank"
+            href="https://portal.311.nyc.gov/"
+          >
+            <Phone size={15} className="text-accent" />
+            <span className="flex-1 font-medium">File the report on NYC 311</span>
+            <ArrowUpRight size={14} className="text-muted" />
           </a>
         )}
         {c.kind === "rally" && (
-          <div>
-            🗓️ {c.rally_at ? new Date(c.rally_at).toLocaleString() : "Time TBD"} · {props.rsvps} hunters going
+          <div className="flex items-center gap-2 rounded-lg bg-canvas p-3">
+            <Calendar size={15} className="text-accent" />
+            <span>{c.rally_at ? new Date(c.rally_at).toLocaleString() : "Time TBD"}</span>
+            <span className="ml-auto text-muted">{props.rsvps} going</span>
           </div>
         )}
-        <div className="pt-2">
+        <div className="pt-1">
           {!props.claim && !crewLocked && (
-            <button onClick={props.onAccept} className="w-full rounded-lg bg-amber-400 py-2 font-bold text-black">
-              {c.kind === "rally" ? "📣 I'm coming" : "🎯 Accept contract"}
+            <button onClick={props.onAccept} className="btn btn-primary w-full py-2.5">
+              {c.kind === "rally" ? "RSVP to the rally" : "Accept contract"}
             </button>
           )}
-          {crewLocked && !props.claim && <div className="text-center text-stone-500">Only {c.crew?.name} can take this one.</div>}
+          {crewLocked && !props.claim && <div className="text-center text-muted">Only {c.crew?.name} can take this one.</div>}
           {props.claim?.status === "active" && (
-            <button onClick={() => props.onProof(props.claim!)} className="w-full rounded-lg bg-green-400 py-2 font-bold text-black">
-              📸 Submit proof
+            <button onClick={() => props.onProof(props.claim!)} className="btn w-full bg-good py-2.5 text-white hover:opacity-90">
+              <Camera size={15} /> Submit proof
             </button>
           )}
-          {props.claim?.status === "done" && <div className="text-center text-green-400">✅ You completed this</div>}
+          {props.claim?.status === "done" && (
+            <div className="flex items-center justify-center gap-1 font-medium text-good">
+              <Check size={15} /> You completed this contract
+            </div>
+          )}
           {c.issuer_id === props.me.id && c.status === "open" && (
-            <button onClick={props.onCloseContract} className="mt-2 w-full text-xs text-stone-500 hover:text-red-400">
+            <button onClick={props.onCloseContract} className="mt-2 w-full text-xs text-muted hover:text-[#b4321f]">
               Close this contract
             </button>
           )}
@@ -910,9 +1108,9 @@ function ProofModal(props: {
   const [busy, setBusy] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   return (
-    <Modal title={`📸 Proof: ${props.contract.title}`} onClose={props.onClose}>
+    <Modal title="Submit proof" subtitle={props.contract.title} onClose={props.onClose}>
       <form
-        className="space-y-3"
+        className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -920,25 +1118,44 @@ function ProofModal(props: {
           setBusy(false);
         }}
       >
-        <label className="grid aspect-video cursor-pointer place-items-center overflow-hidden rounded-xl border-2 border-dashed border-stone-700 bg-stone-950">
+        <label className="grid aspect-[4/3] cursor-pointer place-items-center overflow-hidden rounded-xl border border-dashed border-line-strong bg-canvas hover:border-accent">
           {preview ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={preview} alt="preview" className="h-full w-full object-cover" />
           ) : (
-            <span className="text-stone-500">📷 Tap to add the crime scene photo</span>
+            <span className="flex flex-col items-center gap-1.5 text-sm text-muted">
+              <Camera size={20} />
+              Add a photo of the scene
+            </span>
           )}
-          <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
         </label>
-        <label className="block text-xs text-stone-400">
-          Roaches crunched
-          <input type="number" min={0} max={1000} value={kills} onChange={(e) => setKills(+e.target.value)} className="input" />
+        <div className="grid grid-cols-[1fr_2fr] gap-3">
+          <Field label="Kills">
+            <input type="number" min={0} max={1000} value={kills} onChange={(e) => setKills(+e.target.value)} className="input" />
+          </Field>
+          <Field label="Caption">
+            <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Last words" className="input" />
+          </Field>
+        </div>
+        <label
+          className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm ${
+            pledge ? "border-accent bg-accent-soft" : "border-line"
+          }`}
+        >
+          <input type="checkbox" className="accent-[#d9531e]" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
+          <span>
+            <span className="font-medium">I swear on my slipper</span>
+            <span className="text-muted"> this is true.</span>
+          </span>
         </label>
-        <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Last words for the roaches" className="input" />
-        <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-amber-400/10 p-3 text-sm">
-          <input type="checkbox" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
-          🩴 I swear on my slipper this is true.
-        </label>
-        <button disabled={!pledge || busy} className="w-full rounded-lg bg-green-400 py-2 font-bold text-black disabled:opacity-40">
+        <button disabled={!pledge || busy} className="btn btn-primary w-full py-2.5">
           {busy ? "Uploading…" : "Claim my coins"}
         </button>
       </form>
