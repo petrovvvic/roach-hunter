@@ -42,7 +42,7 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
     >
       <TileLayer
         attribution="Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors"
-        url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
         maxZoom={16}
       />
       <ClickCatcher enabled={reportMode} onPick={onPickLocation} />
@@ -55,10 +55,10 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
             center={[h.lat, h.lng]}
             radius={hasJob ? 9 : 2.5 + h.severity * 0.7}
             pathOptions={{
-              color: hasJob ? "#1b1a17" : "#ffffff",
-              weight: hasJob ? 2.5 : 0.6,
+              color: hasJob ? "#ece4d4" : "#0d0c0a",
+              weight: hasJob ? 2.5 : 0.8,
               fillColor: SOURCE_COLOR[h.source],
-              fillOpacity: hasJob ? 1 : 0.75,
+              fillOpacity: hasJob ? 1 : 0.8,
             }}
           >
             <Popup>
@@ -89,7 +89,7 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
                       <button
                         key={c.id}
                         onClick={() => onOpenContract(c)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-accent-soft px-2.5 py-1.5 text-left text-[12px] font-medium text-ink hover:bg-[#f7e0d3]"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-accent-soft px-2.5 py-1.5 text-left text-[12px] font-medium text-ink hover:bg-[#3a1d10]"
                       >
                         <span className="truncate">
                           {KIND_LABEL[c.kind]} · {c.title}
@@ -101,9 +101,9 @@ export default function RoachMap({ hotspots, contracts, reportMode, onPickLocati
                 )}
                 <button
                   onClick={() => onPostContract(h)}
-                  className="w-full rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-ink-2"
+                  className="w-full rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover"
                 >
-                  Post a contract here
+                  Put a bounty on it
                 </button>
               </div>
             </Popup>

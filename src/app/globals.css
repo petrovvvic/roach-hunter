@@ -6,21 +6,21 @@
 }
 
 @theme {
-  --color-canvas: #f6f5f1;
-  --color-surface: #ffffff;
-  --color-sunken: #efede7;
-  --color-line: #e6e3dc;
-  --color-line-strong: #d6d2c8;
-  --color-ink: #1b1a17;
-  --color-ink-2: #45433d;
-  --color-muted: #7a776e;
-  --color-accent: #d9531e;
-  --color-accent-hover: #c2471a;
-  --color-accent-soft: #fbeee6;
-  --color-good: #2f8a5f;
-  --color-good-soft: #e6f3ec;
-  --color-info: #3d6fb6;
-  --color-info-soft: #e8eff9;
+  --color-canvas: #0d0c0a;
+  --color-surface: #151411;
+  --color-sunken: #1d1b17;
+  --color-line: #29261f;
+  --color-line-strong: #3b372e;
+  --color-ink: #ece4d4;
+  --color-ink-2: #b7ad9b;
+  --color-muted: #7a7264;
+  --color-accent: #e2582a;
+  --color-accent-hover: #f26b3b;
+  --color-accent-soft: #2a160d;
+  --color-good: #63b083;
+  --color-good-soft: #132318;
+  --color-info: #79a2db;
+  --color-info-soft: #131c29;
 }
 
 html,
@@ -29,6 +29,24 @@ body {
   color: var(--color-ink);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
+}
+
+/* film grain + vignette for the mood */
+body::after {
+  content: "";
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.vignette {
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.65) 100%);
+}
+.glow-accent {
+  box-shadow: 0 0 0 1px rgba(226, 88, 42, 0.35), 0 8px 30px rgba(226, 88, 42, 0.18);
 }
 
 @utility input {
@@ -89,9 +107,10 @@ body {
 }
 
 @utility eyebrow {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
   font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--color-muted);
 }
@@ -99,11 +118,12 @@ body {
 /* Leaflet polish */
 .leaflet-container {
   font-family: inherit;
-  background: #eceae4;
+  background: #121110;
 }
 .leaflet-popup-content-wrapper {
   border-radius: 12px;
-  box-shadow: 0 8px 30px rgba(27, 26, 23, 0.12);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  background: var(--color-surface);
   border: 1px solid var(--color-line);
 }
 .leaflet-popup-content {
@@ -112,6 +132,21 @@ body {
 }
 .leaflet-popup-tip {
   box-shadow: none;
+  background: var(--color-surface);
+}
+.leaflet-popup-close-button {
+  color: var(--color-muted) !important;
+}
+.leaflet-control-zoom a {
+  background: var(--color-surface) !important;
+  border-color: var(--color-line) !important;
+}
+.leaflet-control-attribution {
+  background: rgba(13, 12, 10, 0.7) !important;
+  color: var(--color-muted) !important;
+}
+.leaflet-control-attribution a {
+  color: var(--color-ink-2) !important;
 }
 .leaflet-control-zoom {
   border: 1px solid var(--color-line) !important;

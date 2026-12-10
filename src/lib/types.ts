@@ -79,7 +79,7 @@ export const SOURCE_LABEL: Record<Hotspot["source"], string> = {
 export const SOURCE_COLOR: Record<Hotspot["source"], string> = {
   dohmh: "#e8893a",
   hpd: "#c8403a",
-  "311": "#7b68c9",
+  "311": "#cfae63",
   player: "#2f8a5f",
 };
 

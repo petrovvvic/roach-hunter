@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, Bug, Camera, Coins, Crown, Footprints, Megaphone, Phone, Shield } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, Coins, Crosshair, Crown, Footprints, Megaphone, Phone, Shield } from "lucide-react";
 import type { Profile } from "@/lib/types";
 
 type Step = "love" | "lame" | "landmark" | "reveal" | "story" | "login" | "rules";
@@ -29,13 +29,20 @@ export default function Onboarding({
   const progressIndex = ORDER.indexOf(step === "lame" ? "love" : step);
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas">
-      <header className="flex items-center justify-between px-6 py-5">
+    <div className="relative flex min-h-screen flex-col overflow-hidden bg-canvas">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(226,88,42,0.10),transparent_60%)]" />
+      <div className="vignette pointer-events-none absolute inset-0" />
+      <Crosshair
+        size={520}
+        strokeWidth={0.4}
+        className="pointer-events-none absolute -right-40 -top-32 text-accent/[0.06]"
+      />
+      <header className="relative flex items-center justify-between px-6 py-5">
         <div className="flex items-center gap-2">
-          <div className="grid h-8 w-8 place-items-center rounded-lg bg-accent text-white">
-            <Bug size={17} strokeWidth={2.2} />
+          <div className="grid h-8 w-8 place-items-center rounded-lg border border-accent/40 bg-accent-soft text-accent">
+            <Crosshair size={17} strokeWidth={2} />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight">Roach Hunter</span>
+          <span className="font-mono text-[13px] font-semibold uppercase tracking-[0.18em]">Roach Hunter</span>
         </div>
         <div className="flex gap-1.5">
           {ORDER.map((s, i) => (
@@ -49,7 +56,7 @@ export default function Onboarding({
         </div>
       </header>
 
-      <main className="grid flex-1 place-items-center px-6 pb-16">
+      <main className="relative grid flex-1 place-items-center px-6 pb-16">
         <div key={step} className="w-full max-w-lg animate-[slideIn_0.35s_ease-out]">
           {step === "love" && (
             <Slide eyebrow="Question 1 of 2" title="Do you love New York?">
@@ -61,7 +68,7 @@ export default function Onboarding({
           )}
 
           {step === "lame" && (
-            <Slide title="…Lame :)" subtitle="We'll let it slide. The roaches won't.">
+            <Slide title="…Lame :)" subtitle="Noted. The Supreme will remember this.">
               <button onClick={() => setStep("landmark")} className="btn btn-primary mt-8 px-5 py-2.5">
                 Fine, continue <ArrowRight size={15} />
               </button>
@@ -94,14 +101,14 @@ export default function Onboarding({
             >
               <RoachPhoto />
               <button onClick={() => setStep("story")} className="btn btn-primary mt-6 px-5 py-2.5">
-                Ew. Go on <ArrowRight size={15} />
+                Show me the target <ArrowRight size={15} />
               </button>
             </Slide>
           )}
 
           {step === "story" && (
             <div>
-              <div className="eyebrow">A tale of the five boroughs</div>
+              <div className="eyebrow">Classified · A tale of the five boroughs</div>
               <div className="mt-4 space-y-4 font-serif text-[19px] leading-relaxed text-ink-2">
                 <p>
                   <span className="float-left mr-2 mt-1 font-serif text-6xl leading-[0.8] text-accent">O</span>
@@ -111,8 +118,8 @@ export default function Onboarding({
                 </p>
                 <p>
                   Then one night a stranger appeared. Nobody knows their name. Nobody has seen their face.{" "}
-                  <span className="font-semibold text-ink">The Supreme Leader.</span>{" "}
-                  <span className="italic text-accent">Who is he???</span>
+                  <span className="font-semibold text-ink">The Supreme Leader.</span> Anonymous.{" "}
+                  <span className="font-mono text-[15px] not-italic tracking-widest text-accent">WHO IS HE???</span>
                 </p>
                 <p>
                   Armed with a single golden slipper, the Supreme began a great journey: to wipe every last cockroach
@@ -206,7 +213,7 @@ export default function Onboarding({
                 </span>
               </div>
               <button onClick={() => onEnter(profile)} className="btn btn-primary mt-8 w-full py-3 text-[15px]">
-                Start hunting <ArrowRight size={16} />
+                Begin the hunt <Crosshair size={16} />
               </button>
             </Slide>
           )}
@@ -271,52 +278,34 @@ function Choice({ children, onClick, left }: { children: React.ReactNode; onClic
 }
 
 function RoachPhoto() {
-  const [failed, setFailed] = useState(false);
   return (
-    <div className="mt-6 overflow-hidden rounded-2xl border border-line bg-surface">
-      {!failed ? (
-        // Drop a real photo at public/roaches.jpg. Falls back to the illustration below.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src="/roaches.jpg" alt="Cockroaches" onError={() => setFailed(true)} className="aspect-[16/10] w-full object-cover" />
-      ) : (
-        <div className="relative aspect-[16/10] w-full bg-[#ece7dc]">
-          {[
-            { x: 18, y: 30, r: -25, s: 1.1 },
-            { x: 55, y: 18, r: 40, s: 0.8 },
-            { x: 72, y: 58, r: 160, s: 1.25 },
-            { x: 34, y: 66, r: 95, s: 0.9 },
-            { x: 82, y: 22, r: -70, s: 0.6 },
-            { x: 8, y: 72, r: 20, s: 0.7 },
-          ].map((r, i) => (
-            <RoachSvg key={i} style={{ left: `${r.x}%`, top: `${r.y}%`, transform: `rotate(${r.r}deg) scale(${r.s})` }} />
-          ))}
-          <div className="absolute bottom-3 left-3 rounded-md bg-surface/90 px-2 py-1 text-[11px] text-muted">
-            Periplaneta americana, a true New Yorker
-          </div>
+    <div className="relative mt-6 rotate-[-1deg] rounded-sm border border-line-strong bg-[#1a1713] p-5 shadow-[0_30px_80px_rgba(0,0,0,0.6)]">
+      <div className="text-center font-mono text-[11px] uppercase tracking-[0.35em] text-muted">Roach Hunters · Pest Division</div>
+      <div className="mt-1 text-center font-serif text-5xl font-black uppercase tracking-[0.12em] text-ink">Wanted</div>
+      <div className="text-center font-mono text-[11px] uppercase tracking-[0.3em] text-accent">Dead. Not alive.</div>
+      <div className="relative mt-4 overflow-hidden rounded-sm border border-line">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/roach_img.jpeg"
+          alt="An American cockroach"
+          className="aspect-[16/10] w-full object-cover [filter:sepia(0.35)_contrast(1.15)_brightness(0.85)]"
+        />
+        <div className="vignette absolute inset-0" />
+        <Crosshair size={90} strokeWidth={1} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-accent/80" />
+      </div>
+      <div className="mt-4 flex items-end justify-between font-mono text-[11px] uppercase tracking-[0.2em] text-muted">
+        <div>
+          <div>Alias: Periplaneta americana</div>
+          <div>Last seen: everywhere</div>
         </div>
-      )}
+        <div className="text-right">
+          <div>Reward</div>
+          <div className="text-base font-semibold text-accent">Crunch Coins</div>
+        </div>
+      </div>
+      <div className="absolute -right-3 top-6 rotate-12 rounded-sm border-2 border-accent px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-accent">
+        Armed &amp; gross
+      </div>
     </div>
-  );
-}
-
-function RoachSvg({ style }: { style: React.CSSProperties }) {
-  return (
-    <svg viewBox="0 0 60 100" className="absolute h-24 w-14" style={style} aria-hidden>
-      <g stroke="#3b2416" strokeWidth="1.6" fill="none" strokeLinecap="round">
-        <path d="M27 14 C 18 4, 8 2, 2 0" />
-        <path d="M33 14 C 42 4, 52 2, 58 0" />
-        <path d="M22 40 L 8 32 L 2 36" />
-        <path d="M38 40 L 52 32 L 58 36" />
-        <path d="M21 52 L 6 56 L 0 66" />
-        <path d="M39 52 L 54 56 L 60 66" />
-        <path d="M22 64 L 10 80 L 8 92" />
-        <path d="M38 64 L 50 80 L 52 92" />
-      </g>
-      <ellipse cx="30" cy="20" rx="8" ry="6" fill="#4a2c1a" />
-      <ellipse cx="30" cy="31" rx="12" ry="8" fill="#6b3d22" />
-      <ellipse cx="30" cy="58" rx="13" ry="26" fill="#7a4526" />
-      <path d="M30 34 L 30 84" stroke="#4a2c1a" strokeWidth="1" />
-      <ellipse cx="26" cy="50" rx="4" ry="12" fill="#9a5b33" opacity="0.5" />
-    </svg>
   );
 }

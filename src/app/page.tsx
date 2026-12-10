@@ -9,6 +9,7 @@ import {
   Camera,
   Check,
   Coins,
+  Crosshair,
   Crown,
   Footprints,
   Images,
@@ -46,11 +47,11 @@ const CONTRACT_SELECT =
 const KIND_ICON: Record<Contract["kind"], LucideIcon> = { kill: Footprints, report: Phone, rally: Megaphone };
 
 const NAV: { id: Tab; label: string; icon: LucideIcon }[] = [
-  { id: "map", label: "Map", icon: MapIcon },
+  { id: "map", label: "Hunting grounds", icon: MapIcon },
   { id: "contracts", label: "Contracts", icon: ScrollText },
-  { id: "feed", label: "Kill feed", icon: Images },
+  { id: "feed", label: "Kill log", icon: Images },
   { id: "crews", label: "Crews", icon: Users },
-  { id: "ranks", label: "Leaderboard", icon: Trophy },
+  { id: "ranks", label: "Hall of fame", icon: Trophy },
 ];
 
 export default function Home() {
@@ -275,8 +276,8 @@ export default function Home() {
               onOpenContract={(c) => setOpenContract(c)}
             />
             {/* layers panel */}
-            <div className="card absolute left-4 top-4 z-[1000] w-64 p-4 shadow-[0_4px_20px_rgba(27,26,23,0.08)]">
-              <div className="eyebrow">Roach hotspots</div>
+            <div className="card absolute left-4 top-4 z-[1000] w-64 p-4 shadow-[0_10px_40px_rgba(0,0,0,0.55)] bg-surface/95 backdrop-blur">
+              <div className="eyebrow">Targets on the map</div>
               <div className="mt-1 text-2xl font-semibold tracking-tight">{visibleHotspots.length.toLocaleString()}</div>
               <div className="mt-3 space-y-1">
                 {(Object.keys(SOURCE_LABEL) as Hotspot["source"][]).map((s) => (
@@ -286,7 +287,7 @@ export default function Home() {
                   >
                     <input
                       type="checkbox"
-                      className="accent-[#d9531e]"
+                      className="accent-[#e2582a]"
                       checked={layers[s]}
                       onChange={(e) => setLayers({ ...layers, [s]: e.target.checked })}
                     />
@@ -302,10 +303,10 @@ export default function Home() {
               </div>
             </div>
             {/* actions */}
-            <div className="absolute bottom-6 left-1/2 z-[1000] flex -translate-x-1/2 gap-2 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_8px_30px_rgba(27,26,23,0.12)]">
+            <div className="absolute bottom-6 left-1/2 z-[1000] flex -translate-x-1/2 gap-2 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_10px_40px_rgba(0,0,0,0.6)]">
               <button
                 onClick={() => setReportMode((v) => !v)}
-                className={`btn ${reportMode ? "bg-good text-white" : "btn-secondary border-transparent"}`}
+                className={`btn ${reportMode ? "bg-good text-canvas" : "btn-secondary border-transparent"}`}
               >
                 <MapPin size={15} />
                 {reportMode ? "Click the map to drop a pin" : "Report sighting"}
@@ -473,8 +474,8 @@ export default function Home() {
 
       {toast && (
         <div
-          className={`fixed bottom-24 left-1/2 z-[3000] flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium shadow-[0_8px_30px_rgba(27,26,23,0.18)] ${
-            toast.bad ? "bg-[#b4321f] text-white" : "bg-ink text-white"
+          className={`fixed bottom-24 left-1/2 z-[3000] flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium border border-line-strong shadow-[0_10px_40px_rgba(0,0,0,0.6)] ${
+            toast.bad ? "bg-[#5a1a10] text-ink" : "bg-sunken text-ink"
           }`}
         >
           {toast.bad ? <X size={15} /> : <Check size={15} />}
@@ -490,12 +491,12 @@ export default function Home() {
 function Logo({ small }: { small?: boolean }) {
   return (
     <div className="flex items-center gap-2">
-      <div className={`grid place-items-center rounded-lg bg-accent text-white ${small ? "h-7 w-7" : "h-8 w-8"}`}>
-        <Bug size={small ? 15 : 17} strokeWidth={2.2} />
+      <div className={`grid place-items-center rounded-lg border border-accent/40 bg-accent-soft text-accent ${small ? "h-7 w-7" : "h-8 w-8"}`}>
+        <Crosshair size={small ? 15 : 17} strokeWidth={2} />
       </div>
       <div className="leading-tight">
-        <div className="text-[15px] font-semibold tracking-tight">Roach Hunter</div>
-        {!small && <div className="text-[11px] text-muted">New York City</div>}
+        <div className="font-mono text-[13px] font-semibold uppercase tracking-[0.18em]">Roach Hunter</div>
+        {!small && <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted">NYC · Pest Division</div>}
       </div>
     </div>
   );
@@ -659,7 +660,7 @@ function ContractBoard(props: {
                   )}
                   {crewLocked && !claim && <span className="text-xs text-muted">{c.crew?.name} only</span>}
                   {claim?.status === "active" && (
-                    <button onClick={() => props.onProof(claim, c)} className="btn w-full bg-good text-white hover:opacity-90">
+                    <button onClick={() => props.onProof(claim, c)} className="btn w-full bg-good text-canvas hover:opacity-90">
                       <Camera size={14} /> Submit proof
                     </button>
                   )}
@@ -680,7 +681,7 @@ function ContractBoard(props: {
 
 function KillFeed({ proofs, onStomp }: { proofs: Proof[]; onStomp: (p: Proof) => void }) {
   return (
-    <PageShell title="Kill feed" subtitle="Every kill is sworn on the slipper. Stomp the ones you respect.">
+    <PageShell title="Kill log" subtitle="Every kill is sworn on the slipper. Stomp the ones you respect.">
       {proofs.length === 0 && (
         <div className="card grid place-items-center gap-2 p-16 text-center">
           <Footprints className="text-muted" />
@@ -790,7 +791,7 @@ function CrewsTab(props: {
 
 function Ranks({ hunters, crews, meId }: { hunters: Profile[]; crews: Crew[]; meId: string }) {
   return (
-    <PageShell title="Leaderboard" subtitle="Ranked by confirmed kills.">
+    <PageShell title="Hall of fame" subtitle="Ranked by confirmed kills. The Supreme is watching.">
       <div className="grid gap-6 md:grid-cols-[3fr_2fr]">
         <section className="card overflow-hidden">
           <div className="eyebrow border-b border-line px-5 py-3">Hunters</div>
@@ -835,9 +836,9 @@ function Ranks({ hunters, crews, meId }: { hunters: Profile[]; crews: Crew[]; me
 
 function Modal({ title, subtitle, onClose, children }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-[2000] grid place-items-center bg-[#1b1a17]/30 p-4 backdrop-blur-[2px]" onClick={onClose}>
+    <div className="fixed inset-0 z-[2000] grid place-items-center bg-black/70 p-4 backdrop-blur-[3px]" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[0_20px_60px_rgba(27,26,23,0.2)]"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[0_30px_80px_rgba(0,0,0,0.7)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-start justify-between gap-4">
@@ -1076,7 +1077,7 @@ function ContractModal(props: {
           )}
           {crewLocked && !props.claim && <div className="text-center text-muted">Only {c.crew?.name} can take this one.</div>}
           {props.claim?.status === "active" && (
-            <button onClick={() => props.onProof(props.claim!)} className="btn w-full bg-good py-2.5 text-white hover:opacity-90">
+            <button onClick={() => props.onProof(props.claim!)} className="btn w-full bg-good py-2.5 text-canvas hover:opacity-90">
               <Camera size={15} /> Submit proof
             </button>
           )}
@@ -1086,7 +1087,7 @@ function ContractModal(props: {
             </div>
           )}
           {c.issuer_id === props.me.id && c.status === "open" && (
-            <button onClick={props.onCloseContract} className="mt-2 w-full text-xs text-muted hover:text-[#b4321f]">
+            <button onClick={props.onCloseContract} className="mt-2 w-full text-xs text-muted hover:text-[#ff6b5a]">
               Close this contract
             </button>
           )}
@@ -1149,7 +1150,7 @@ function ProofModal(props: {
             pledge ? "border-accent bg-accent-soft" : "border-line"
           }`}
         >
-          <input type="checkbox" className="accent-[#d9531e]" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
+          <input type="checkbox" className="accent-[#e2582a]" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
           <span>
             <span className="font-medium">I swear on my slipper</span>
             <span className="text-muted"> this is true.</span>
