@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
-  Bug,
   Calendar,
   Camera,
   Check,
@@ -14,6 +13,8 @@ import {
   Crown,
   Footprints,
   Images,
+  Lock,
+  Swords as SwordsIcon,
   LogOut,
   Map as MapIcon,
   MapPin,
@@ -29,7 +30,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import Arena from "@/components/Arena";
+import { Archive as LoreArchive, Redacted, Transmission } from "@/components/Lore";
 import Onboarding from "@/components/Onboarding";
+import { LOADING_LINES } from "@/lib/lore";
 import type { BoroughControl, BoroughShape } from "@/components/WarMap";
 import { supabase } from "@/lib/supabase";
 import type { Claim, Contract, Crew, Hotspot, Profile, Proof } from "@/lib/types";
@@ -45,7 +49,7 @@ const RoachMap = dynamic(() => import("@/components/RoachMap"), {
   loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading map…</div>,
 });
 
-type Tab = "map" | "war" | "contracts" | "feed" | "crews" | "ranks";
+type Tab = "map" | "war" | "contracts" | "feed" | "crews" | "ranks" | "archive";
 type WarRow = { borough: string; crew_id: string; crew_name: string; kills: number; raids: number };
 const BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"];
 const CREW_COLORS = ["#e2582a", "#cfae63", "#79a2db", "#63b083", "#d46a8a", "#b98b5e", "#8fb8a8"];
@@ -63,6 +67,7 @@ const NAV: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "feed", label: "Kill log", icon: Images },
   { id: "crews", label: "Crews", icon: Users },
   { id: "ranks", label: "Hall of fame", icon: Trophy },
+  { id: "archive", label: "The Archive", icon: Lock },
 ];
 
 export default function Home() {
@@ -81,6 +86,7 @@ export default function Home() {
   const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null);
 
   const [reportMode, setReportMode] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [sighting, setSighting] = useState<{ lat: number; lng: number } | null>(null);
   const [postAt, setPostAt] = useState<Hotspot | null | "none">(null);
   const [openContract, setOpenContract] = useState<Contract | null>(null);
@@ -186,7 +192,7 @@ export default function Home() {
     localStorage.setItem(ME_KEY, p.id);
     setMe(p);
     setTab(to);
-    flash(to === "war" ? "You've joined the war. Take a contract to claim ground." : "Welcome to the hunt.");
+    flash("Transmission received: your first contract is waiting.");
     loadGame(p.id);
   }
 
@@ -200,18 +206,29 @@ export default function Home() {
   }
 
   const claimFor = (contractId: string) => myClaims.find((c) => c.contract_id === contractId);
-  const visibleHotspots = useMemo(() => hotspots.filter((h) => layers[h.source]), [hotspots, layers]);
+  const myContracts = contracts.filter((c) => !c.assignee_id || c.assignee_id === me?.id);
+  const contractSpots = useMemo(
+    () => new Set(contracts.filter((c) => c.status === "open" && c.hotspot_id).map((c) => c.hotspot_id)),
+    [contracts],
+  );
+  const visibleHotspots = useMemo(
+    () => hotspots.filter((h) => layers[h.source] && (showAll || h.featured || contractSpots.has(h.id))),
+    [hotspots, layers, showAll, contractSpots],
+  );
   const counts = useMemo(() => {
     const m: Record<string, number> = {};
-    for (const h of hotspots) m[h.source] = (m[h.source] ?? 0) + 1;
+    for (const h of hotspots) if (showAll || h.featured) m[h.source] = (m[h.source] ?? 0) + 1;
     return m;
-  }, [hotspots]);
-  const openCount = contracts.filter((c) => c.status === "open").length;
+  }, [hotspots, showAll]);
+  const openCount = myContracts.filter((c) => c.status === "open").length;
 
   if (booting) {
     return (
       <div className="grid min-h-screen place-items-center bg-canvas">
-        <Logo />
+        <div className="flex flex-col items-center gap-3">
+          <Logo />
+          <div className="animate-pulse font-mono text-[11px] uppercase tracking-[0.25em] text-muted">{LOADING_LINES[0]}</div>
+        </div>
       </div>
     );
   }
@@ -244,6 +261,9 @@ export default function Home() {
             </button>
           ))}
         </nav>
+        <div className="mx-3 mb-0">
+          <Transmission compact />
+        </div>
         <div className="m-3 rounded-xl border border-line p-3">
           <div className="flex items-center gap-2.5">
             <Avatar name={me.name} rank={me.rank} />
@@ -286,7 +306,7 @@ export default function Home() {
           <div className="relative h-full">
             <RoachMap
               hotspots={visibleHotspots}
-              contracts={contracts}
+              contracts={myContracts}
               reportMode={reportMode}
               onPickLocation={(lat, lng) => {
                 setSighting({ lat, lng });
@@ -321,6 +341,10 @@ export default function Home() {
                 <span className="inline-block h-3 w-3 rounded-full border-2 border-ink bg-[#e8893a]" />
                 Open contract at this spot
               </div>
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-ink-2">
+                <input type="checkbox" className="accent-[#e2582a]" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+                Show all intel ({hotspots.length.toLocaleString()})
+              </label>
             </div>
             {/* actions */}
             <div className="absolute bottom-6 left-1/2 z-[1000] flex -translate-x-1/2 gap-2 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_10px_40px_rgba(0,0,0,0.6)]">
@@ -352,7 +376,7 @@ export default function Home() {
         {tab === "contracts" && (
           <ContractBoard
             me={me}
-            contracts={contracts}
+            contracts={myContracts}
             claimFor={claimFor}
             rsvpCounts={rsvpCounts}
             onOpen={setOpenContract}
@@ -392,6 +416,8 @@ export default function Home() {
         )}
 
         {tab === "ranks" && <Ranks hunters={hunters} crews={crews} meId={me.id} />}
+
+        {tab === "archive" && <LoreArchive kills={me.kills} />}
       </main>
 
       {/* mobile bottom nav */}
@@ -474,7 +500,7 @@ export default function Home() {
         <ProofModal
           contract={proofFor.contract}
           onClose={() => setProofFor(null)}
-          onSubmit={async (file, kills, caption) => {
+          onSubmit={async (file, kills, caption, method) => {
             let url: string | null = null;
             if (file) {
               const path = `${me.id}/${Date.now()}-${file.name.replace(/[^a-z0-9.]/gi, "_")}`;
@@ -491,9 +517,14 @@ export default function Home() {
               p_kills: kills,
               p_pledge: true,
               p_caption: caption,
+              p_method: method,
             });
             if (pr) {
-              flash(`Contract complete. +${proofFor.contract.reward + Math.min(kills, 50)} coins`);
+              flash(
+                proofFor.contract.title === "First Blood"
+                  ? "First Blood. The Supreme knows your name now."
+                  : `Contract complete. +${proofFor.contract.reward + Math.min(kills, 50)} coins`,
+              );
               setProofFor(null);
               setTab("feed");
               refresh();
@@ -608,7 +639,7 @@ function KindTag({ c }: { c: Contract }) {
     <span className="inline-flex items-center gap-1 text-[12px] text-muted">
       <Icon size={12} />
       {KIND_LABEL[c.kind]}
-      {c.kind === "kill" ? ` · ${c.target_count} roaches` : ""}
+      {c.kind === "kill" ? ` · ${c.target_count} ${c.target_count === 1 ? "roach" : "roaches"}` : ""}
     </span>
   );
 }
@@ -774,7 +805,9 @@ function ContractBoard(props: {
   onPost: () => void;
 }) {
   const [filter, setFilter] = useState<"all" | Contract["tier"]>("all");
-  const open = props.contracts.filter((c) => c.status === "open" && (filter === "all" || c.tier === filter));
+  const open = props.contracts
+    .filter((c) => c.status === "open" && (filter === "all" || c.tier === filter))
+    .sort((a, b) => Number(!!b.assignee_id) - Number(!!a.assignee_id));
   return (
     <PageShell
       title="Contracts"
@@ -806,6 +839,11 @@ function ContractBoard(props: {
               <button onClick={() => props.onOpen(c)} className="min-w-0 flex-1 text-left">
                 <div className="flex flex-wrap items-center gap-2">
                   <TierBadge tier={c.tier} />
+                  {c.assignee_id && (
+                    <span className="rounded border border-accent/50 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.18em] text-accent">
+                      For your eyes only
+                    </span>
+                  )}
                   <KindTag c={c} />
                 </div>
                 <div className="mt-1.5 truncate font-medium">{c.title}</div>
@@ -875,13 +913,18 @@ function KillFeed({ proofs, onStomp }: { proofs: Proof[]; onStomp: (p: Proof) =>
               <img src={p.photo_url} alt="proof" className="aspect-[4/3] w-full object-cover" />
             ) : (
               <div className="grid aspect-[4/3] place-items-center bg-sunken">
-                <Bug size={36} className="text-line-strong" />
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <SwordsIcon size={30} className="text-accent/70" />
+                  <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-muted">
+                    {p.method === "arena" ? "Proven in the arena" : "No photo. Honor only."}
+                  </span>
+                </div>
               </div>
             )}
             <div className="p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="truncate font-medium">{p.hunter?.name}</div>
-                <div className="shrink-0 text-sm font-semibold text-accent tabular-nums">{p.kill_count} kills</div>
+                <div className="shrink-0 text-sm font-semibold text-accent tabular-nums">{p.kill_count} {p.kill_count === 1 ? "kill" : "kills"}</div>
               </div>
               <div className="mt-0.5 truncate text-xs text-muted">{p.claim?.contract?.title}</div>
               {p.caption && <div className="mt-2 text-sm text-ink-2">&ldquo;{p.caption}&rdquo;</div>}
@@ -1012,11 +1055,23 @@ function Ranks({ hunters, crews, meId }: { hunters: Profile[]; crews: Crew[]; me
 
 // ================= modals =================
 
-function Modal({ title, subtitle, onClose, children }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({
+  title,
+  subtitle,
+  onClose,
+  children,
+  wide,
+}: {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
     <div className="fixed inset-0 z-[2000] grid place-items-center bg-black/70 p-4 backdrop-blur-[3px]" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[0_30px_80px_rgba(0,0,0,0.7)]"
+        className={`max-h-[92vh] w-full ${wide ? "max-w-3xl" : "max-w-md"} overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[0_30px_80px_rgba(0,0,0,0.7)]`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-start justify-between gap-4">
@@ -1210,7 +1265,11 @@ function ContractModal(props: {
           <KindTag c={c} />
           <span className="ml-auto font-semibold text-accent">{c.reward} coins</span>
         </div>
-        {c.description && <p className="leading-relaxed text-ink-2">{c.description}</p>}
+        {c.description && (
+          <p className={`leading-relaxed text-ink-2 ${c.tier === "main" ? "border-l-2 border-accent/60 pl-3 font-serif text-[15px] italic" : ""}`}>
+            <Redacted text={c.description} />
+          </p>
+        )}
         {c.hotspot && (
           <a
             target="_blank"
@@ -1278,66 +1337,95 @@ function ContractModal(props: {
 function ProofModal(props: {
   contract: Contract;
   onClose: () => void;
-  onSubmit: (file: File | null, kills: number, caption: string) => Promise<void>;
+  onSubmit: (file: File | null, kills: number, caption: string, method: "photo" | "arena") => Promise<void>;
 }) {
+  const [mode, setMode] = useState<"arena" | "photo">("arena");
   const [file, setFile] = useState<File | null>(null);
   const [kills, setKills] = useState(props.contract.kind === "kill" ? props.contract.target_count : 0);
   const [caption, setCaption] = useState("");
   const [pledge, setPledge] = useState(false);
   const [busy, setBusy] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  const target = props.contract.kind === "kill" ? Math.max(1, props.contract.target_count) : 1;
   return (
-    <Modal title="Submit proof" subtitle={props.contract.title} onClose={props.onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          await props.onSubmit(file, kills, caption);
-          setBusy(false);
-        }}
-      >
-        <label className="grid aspect-[4/3] cursor-pointer place-items-center overflow-hidden rounded-xl border border-dashed border-line-strong bg-canvas hover:border-accent">
-          {preview ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={preview} alt="preview" className="h-full w-full object-cover" />
-          ) : (
-            <span className="flex flex-col items-center gap-1.5 text-sm text-muted">
-              <Camera size={20} />
-              Add a photo of the scene
-            </span>
-          )}
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-        </label>
-        <div className="grid grid-cols-[1fr_2fr] gap-3">
-          <Field label="Kills">
-            <input type="number" min={0} max={1000} value={kills} onChange={(e) => setKills(+e.target.value)} className="input" />
-          </Field>
-          <Field label="Caption">
-            <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Last words" className="input" />
-          </Field>
-        </div>
-        <label
-          className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm ${
-            pledge ? "border-accent bg-accent-soft" : "border-line"
-          }`}
+    <Modal title="Submit proof" subtitle={props.contract.title} onClose={props.onClose} wide={mode === "arena"}>
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-line bg-canvas p-1 text-sm">
+        <button
+          onClick={() => setMode("arena")}
+          className={`rounded-md px-3 py-2 font-medium ${mode === "arena" ? "bg-accent text-white" : "text-muted hover:text-ink"}`}
         >
-          <input type="checkbox" className="accent-[#e2582a]" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
-          <span>
-            <span className="font-medium">I swear on my slipper</span>
-            <span className="text-muted"> this is true.</span>
-          </span>
-        </label>
-        <button disabled={!pledge || busy} className="btn btn-primary w-full py-2.5">
-          {busy ? "Uploading…" : "Claim my coins"}
+          You from the hackathon?
         </button>
-      </form>
+        <button
+          onClick={() => setMode("photo")}
+          className={`rounded-md px-3 py-2 font-medium ${mode === "photo" ? "bg-sunken text-ink" : "text-muted hover:text-ink"}`}
+        >
+          I have a real photo
+        </button>
+      </div>
+
+      {mode === "arena" ? (
+        <Arena
+          target={target}
+          onFinish={async (k) => {
+            setBusy(true);
+            await props.onSubmit(null, k, "Proven in the arena", "arena");
+            setBusy(false);
+          }}
+        />
+      ) : (
+        <form
+          className="space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            await props.onSubmit(file, kills, caption, "photo");
+            setBusy(false);
+          }}
+        >
+          <label className="grid aspect-[4/3] cursor-pointer place-items-center overflow-hidden rounded-xl border border-dashed border-line-strong bg-canvas hover:border-accent">
+            {preview ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={preview} alt="preview" className="h-full w-full object-cover" />
+            ) : (
+              <span className="flex flex-col items-center gap-1.5 text-sm text-muted">
+                <Camera size={20} />
+                Add a photo of the scene
+              </span>
+            )}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          <div className="grid grid-cols-[1fr_2fr] gap-3">
+            <Field label="Kills">
+              <input type="number" min={0} max={1000} value={kills} onChange={(e) => setKills(+e.target.value)} className="input" />
+            </Field>
+            <Field label="Caption">
+              <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Last words" className="input" />
+            </Field>
+          </div>
+          <label
+            className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm ${
+              pledge ? "border-accent bg-accent-soft" : "border-line"
+            }`}
+          >
+            <input type="checkbox" className="accent-[#e2582a]" checked={pledge} onChange={(e) => setPledge(e.target.checked)} />
+            <span>
+              <span className="font-medium">I swear on my slipper</span>
+              <span className="text-muted"> this is true.</span>
+            </span>
+          </label>
+          <button disabled={!pledge || busy} className="btn btn-primary w-full py-2.5">
+            {busy ? "Uploading…" : "Claim my coins"}
+          </button>
+        </form>
+      )}
+      {busy && mode === "arena" && <div className="mt-3 text-center text-sm text-muted">Sending proof to the Supreme…</div>}
     </Modal>
   );
 }

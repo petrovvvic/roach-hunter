@@ -20,6 +20,7 @@ export type Hotspot = {
   severity: number;
   last_seen: string | null;
   note: string | null;
+  featured: boolean;
 };
 
 export type Contract = {
@@ -36,6 +37,7 @@ export type Contract = {
   rally_at: string | null;
   status: "open" | "closed";
   created_at: string;
+  assignee_id: string | null;
   issuer: { name: string; rank: Rank } | null;
   hotspot: Hotspot | null;
   crew: { name: string } | null;
@@ -64,6 +66,7 @@ export type Proof = {
   kill_count: number;
   caption: string | null;
   stomps: number;
+  method: "photo" | "arena";
   created_at: string;
   hunter: { name: string } | null;
   claim: { contract: { title: string } | null } | null;
